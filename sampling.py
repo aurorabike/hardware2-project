@@ -1,7 +1,3 @@
-import micropython
-
-micropython.alloc_emergency_exception_buf(200)
-
 from piotimer import Piotimer
 from hardware import isr_fifo
 from config import SAMPLE_RATE, ADC_0_PIN, FIFO_SECONDS

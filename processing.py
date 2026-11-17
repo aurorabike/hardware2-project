@@ -6,6 +6,7 @@ from config import (
     THRESHOLD_PERCENT,
     THRESHOLD_PERIOD_SAMPLES,
     MIN_PPI_MS,
+    MAX_PPI_MS,
     MAX_PPI_COUNT,
     MIN_PPI_FOR_HRV,
     SECONDS_PER_MINUTE,
@@ -85,6 +86,9 @@ class HRData:
             ppi = (self._index - self._last_edge) * self._ms_per_sample
             if ppi < MIN_PPI_MS:
                 return  # noise, keep the old reference beat
+            if ppi > MAX_PPI_MS:
+                self._last_edge = self._index  # missed beat, start over
+                return
             self._ppis.append(ppi)
             if len(self._ppis) > MAX_PPI_COUNT:
                 self._ppis.pop(0)

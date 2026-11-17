@@ -1,45 +1,52 @@
 from machine import ADC, Pin
 from fifo import Fifo
-from piotimer import Piotimer
-import time
 import micropython
+from config import ENCODER_FIFO_SIZE, EXCEPTION_BUFFER_SIZE
 
-micropython.alloc_emergency_exception_buf(200)
+micropython.alloc_emergency_exception_buf(EXCEPTION_BUFFER_SIZE)
 
 
 # Button handler
 class InterruptButton:
     def __init__(self, button_pin: int, fifo: Fifo):
-        self.button = Pin(button_pin, Pin.IN, Pin.PULL_UP)
-        self.nr = button_pin
-        self.fifo = fifo
-        self.button.irq(handler=self._handler, trigger=Pin.IRQ_FALLING, hard=True)
+        self._button = Pin(button_pin, Pin.IN, Pin.PULL_UP)
+        self._nr = button_pin
+        self._fifo = fifo
+        self._button.irq(handler=self._handler, trigger=Pin.IRQ_FALLING, hard=True)
 
     def _handler(self, pin):
         # Queue the event ID (here: the pin number). FIFO.put() never allocates.
-        self.fifo.put(self.nr)
+        self._fifo.put(self._nr)
 
 
 # Encoder handler
 class Encoder:
     def __init__(self, rot_a, rot_b):
-        self.a = Pin(rot_a, Pin.IN)
-        self.b = Pin(rot_b, Pin.IN)
-        self.fifo = Fifo(30, typecode="i")
-        self.a.irq(handler=self.handler, trigger=Pin.IRQ_RISING, hard=True)
+        self._a = Pin(rot_a, Pin.IN)
+        self._b = Pin(rot_b, Pin.IN)
+        self._fifo = Fifo(ENCODER_FIFO_SIZE, typecode="i")
+        self._a.irq(handler=self._handler, trigger=Pin.IRQ_RISING, hard=True)
 
-    def handler(self, pin):
-        if self.b():
-            self.fifo.put(-1)  # One direction
+    def _handler(self, pin):
+        if self._b():
+            self._fifo.put(-1)  # One direction
         else:
-            self.fifo.put(1)  # Other direction
+            self._fifo.put(1)  # Other direction
+
+    def has_data(self):
+        # True if there is an unread rotation step
+        return self._fifo.has_data()
+
+    def get(self):
+        # Return -1 or 1 for the oldest unread step
+        return self._fifo.get()
 
 
 class isr_fifo(Fifo):
     def __init__(self, size, adc_pin_nr):
         super().__init__(size)
-        self.av = ADC(adc_pin_nr)  # Set up the ADC hardware
+        self._av = ADC(adc_pin_nr)  # Set up the ADC hardware
 
     def handler(self, tid):
         # Read and store the sample directly in the FIFO buffer
-        self.put(self.av.read_u16())
+        self.put(self._av.read_u16())
