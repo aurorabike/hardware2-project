@@ -23,6 +23,7 @@ FIFO_SECONDS = 2  # seconds of samples the FIFO can buffer
 SMA_WINDOW = 5
 THRESHOLD_PERCENT = 70  # threshold position between min and max
 THRESHOLD_PERIOD_SAMPLES = SAMPLE_RATE  # threshold is updated once per second
+PERCENT_DIVISOR = 100
 
 # Heart rate values
 MIN_HEART_RATE = 50
