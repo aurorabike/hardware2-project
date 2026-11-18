@@ -1,18 +1,20 @@
 {
   "urls": [
-    ["lib/filefifo.py", "https://raw.githubusercontent.com/Simolinus/pico-project/refs/heads/main/class-exercises/Task2_1/lib/filefifo.py"],	
-    ["lib/ssd1306.mpy", "https://raw.githubusercontent.com/Simolinus/pico-project/refs/heads/main/class-exercises/Task2_1/lib/ssd1306.mpy"],
-    ["config.py", "https://gitlab.metropolia.fi/johanslo/hardware2-project/-/blob/0627127b1417190b4b5241c259e3077362c81052/config.py"],
-    ["display.py", "https://gitlab.metropolia.fi/johanslo/hardware2-project/-/blob/0627127b1417190b4b5241c259e3077362c81052/display.py"],
-    ["hardware.py", "https://gitlab.metropolia.fi/johanslo/hardware2-project/-/blob/0627127b1417190b4b5241c259e3077362c81052/display.py"],
-    ["main.py", "https://gitlab.metropolia.fi/johanslo/hardware2-project/-/blob/0627127b1417190b4b5241c259e3077362c81052/display.py"],
-    ["menu.py", "https://gitlab.metropolia.fi/johanslo/hardware2-project/-/blob/0627127b1417190b4b5241c259e3077362c81052/display.py"],
-    ["network.py", "https://gitlab.metropolia.fi/johanslo/hardware2-project/-/blob/0627127b1417190b4b5241c259e3077362c81052/display.py"],
-    ["processing.py", "https://gitlab.metropolia.fi/johanslo/hardware2-project/-/blob/0627127b1417190b4b5241c259e3077362c81052/display.py"],
-    ["sampling.py", "https://gitlab.metropolia.fi/johanslo/hardware2-project/-/blob/0627127b1417190b4b5241c259e3077362c81052/display.py"],
-    ["storage.py", "https://gitlab.metropolia.fi/johanslo/hardware2-project/-/blob/0627127b1417190b4b5241c259e3077362c81052/display.py"]
+    ["lib/umqtt/simple.mpy", "http://localhost:8000/lib/umqtt/simple.mpy"],
+    ["lib/fifo.py", "http://localhost:8000/lib/fifo.py"],
+    ["lib/filefifo.py", "http://localhost:8000/lib/filefifo.py"],
+    ["lib/piotimer.py", "http://localhost:8000/lib/piotimer.py"],
+    ["lib/ssd1306.mpy", "http://localhost:8000/lib/ssd1306.mpy"],
+    ["config.py", "http://localhost:8000/config.py"],
+    ["display.py", "http://localhost:8000/display.py"],
+    ["hardware.py", "http://localhost:8000/hardware.py"],
+    ["main.py", "http://localhost:8000/main.py"],
+    ["menu.py", "http://localhost:8000/menu.py"],
+    ["network.py", "http://localhost:8000/network.py"],
+    ["processing.py", "http://localhost:8000/processing.py"],
+    ["sampling.py", "http://localhost:8000/sampling.py"],
+    ["storage.py", "http://localhost:8000/storage.py"]
   ],
-  "deps": [
-  ],
+  "deps": [],
   "version": "0.1"
 }
