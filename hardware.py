@@ -1,5 +1,5 @@
 from machine import ADC, Pin
-from fifo import Fifo
+from lib.fifo import Fifo
 import micropython
 from config import ENCODER_FIFO_SIZE, EXCEPTION_BUFFER_SIZE
 

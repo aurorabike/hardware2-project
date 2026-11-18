@@ -2,8 +2,15 @@
   "urls": [
     ["lib/filefifo.py", "https://raw.githubusercontent.com/Simolinus/pico-project/refs/heads/main/class-exercises/Task2_1/lib/filefifo.py"],	
     ["lib/ssd1306.mpy", "https://raw.githubusercontent.com/Simolinus/pico-project/refs/heads/main/class-exercises/Task2_1/lib/ssd1306.mpy"],
-    ["main.py", "https://raw.githubusercontent.com/Simolinus/pico-project/refs/heads/main/class-exercises/Task2_1/main.py"],
-    ["sinewave_250Hz_01.txt", "https://raw.githubusercontent.com/Simolinus/pico-project/refs/heads/main/class-exercises/Task2_1/sinewave_250Hz_01.txt"]
+    ["config.py", "https://gitlab.metropolia.fi/johanslo/hardware2-project/-/blob/0627127b1417190b4b5241c259e3077362c81052/config.py"],
+    ["display.py", "https://gitlab.metropolia.fi/johanslo/hardware2-project/-/blob/0627127b1417190b4b5241c259e3077362c81052/display.py"],
+    ["hardware.py", "https://gitlab.metropolia.fi/johanslo/hardware2-project/-/blob/0627127b1417190b4b5241c259e3077362c81052/display.py"],
+    ["main.py", "https://gitlab.metropolia.fi/johanslo/hardware2-project/-/blob/0627127b1417190b4b5241c259e3077362c81052/display.py"],
+    ["menu.py", "https://gitlab.metropolia.fi/johanslo/hardware2-project/-/blob/0627127b1417190b4b5241c259e3077362c81052/display.py"],
+    ["network.py", "https://gitlab.metropolia.fi/johanslo/hardware2-project/-/blob/0627127b1417190b4b5241c259e3077362c81052/display.py"],
+    ["processing.py", "https://gitlab.metropolia.fi/johanslo/hardware2-project/-/blob/0627127b1417190b4b5241c259e3077362c81052/display.py"],
+    ["sampling.py", "https://gitlab.metropolia.fi/johanslo/hardware2-project/-/blob/0627127b1417190b4b5241c259e3077362c81052/display.py"],
+    ["storage.py", "https://gitlab.metropolia.fi/johanslo/hardware2-project/-/blob/0627127b1417190b4b5241c259e3077362c81052/display.py"]
   ],
   "deps": [
   ],
