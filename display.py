@@ -38,6 +38,3 @@ class Display:
         text_width = len(text) * self._char_width
         x = max(0, (self._width - text_width) // 2)
         self._oled.text(text, x, y, PIXEL_ON)
-
-
-change
