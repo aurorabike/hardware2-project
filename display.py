@@ -1,6 +1,18 @@
 from machine import Pin, I2C
 from ssd1306 import SSD1306_I2C
-from config import (DISPLAY_WIDTH,DISPLAY_HEIGHT, I2C_ID, OLED_SCL_PIN, OLED_SDA_PIN, I2C_FREQUENCY, PIXEL_ON, PIXEL_OFF, CHAR_WIDTH, LINE_HEIGHT)
+from config import (
+    DISPLAY_WIDTH,
+    DISPLAY_HEIGHT,
+    I2C_ID,
+    OLED_SCL_PIN,
+    OLED_SDA_PIN,
+    I2C_FREQUENCY,
+    PIXEL_ON,
+    PIXEL_OFF,
+    CHAR_WIDTH,
+    LINE_HEIGHT,
+)
+
 
 class Display:
     def __init__(self):
@@ -27,3 +39,5 @@ class Display:
         x = max(0, (self._width - text_width) // 2)
         self._oled.text(text, x, y, PIXEL_ON)
 
+
+change
