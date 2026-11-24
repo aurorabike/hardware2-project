@@ -1,18 +1,9 @@
 from machine import Pin, I2C
 from ssd1306 import SSD1306_I2C
-from config import (
-    DISPLAY_WIDTH,
-    DISPLAY_HEIGHT,
-    I2C_ID,
-    OLED_SCL_PIN,
-    OLED_SDA_PIN,
-    I2C_FREQUENCY,
-    PIXEL_ON,
-    PIXEL_OFF,
-    CHAR_WIDTH,
-    LINE_HEIGHT,
-)
-
+from config import (DISPLAY_WIDTH,DISPLAY_HEIGHT, I2C_ID, OLED_SCL_PIN, 
+                    OLED_SDA_PIN, I2C_FREQUENCY, PIXEL_ON, PIXEL_OFF, 
+                    CHAR_WIDTH, LINE_HEIGHT, MARGIN_X, MENU_START_Y, ROW_SPACING,
+                    RESULT_START_Y, RESULT_ROW_SPACING)
 
 class Display:
     def __init__(self):
@@ -27,14 +18,107 @@ class Display:
         self._height = DISPLAY_HEIGHT
         self._char_width = CHAR_WIDTH
         self._line_height = LINE_HEIGHT
+        self._margin_x = MARGIN_X
+        self._start_y = MENU_START_Y
+        self._row_spacing = ROW_SPACING
+        self._result_start_y = RESULT_START_Y
+        self._result_spacing = RESULT_ROW_SPACING
+
+    def _center_x(self, text):
+        x = (self._width - len(text) * self._char_width) // 2
+        return max(0, x)    
 
     def clear(self):
         self._oled.fill(PIXEL_OFF)
-
-    def show(self):
         self._oled.show()
 
-    def _draw_centered_text(self, text: str, y: int):
-        text_width = len(text) * self._char_width
-        x = max(0, (self._width - text_width) // 2)
-        self._oled.text(text, x, y, PIXEL_ON)
+    def show_message(self, lines):
+        self._oled.fill(PIXEL_OFF)
+        spacing = self._result_spacing if len(lines) > 4 else self._row_spacing
+        total_height = len(lines) * spacing
+        start_y = max(self._result_start_y, (self._height - total_height) // 2)
+
+        for i in range(len(lines)):
+            text = str(lines[i])
+            y = start_y + i * spacing
+            if y + self._line_height <= self._height:
+                self._oled.text(text, self._center_x(text), y, PIXEL_ON)
+        self._oled.show()
+
+    def show_menu(self, items, selected):
+        self._oled.fill(PIXEL_OFF)
+        spacing = self._result_spacing if len(items) > 4 else self._row_spacing
+        for i in range(len(items)):
+            y = self._start_y + i * spacing
+            if y + self._line_height <= self._height:
+                arrow = "ε>" if i == selected else "  "
+                self._oled.text(arrow + str(items[i]), self._margin_x, y, PIXEL_ON)
+        self._oled.show()
+
+    def show_measurement(self, bpm, wave_points=None):
+        self._oled.fill(PIXEL_OFF)
+        if wave_points and len(wave_points) > 1:
+            bpm_text = f"BPM: {bpm}" if bpm is not None else "BPM: --"
+            self._oled.text(bpm_text, self._margin_x, self._start_y, PIXEL_ON)
+            for x in range(1, len(wave_points)):
+                self._oled.line(
+                    x - 1, wave_points[x - 1], x, wave_points[x], PIXEL_ON
+                )
+        else:
+            bpm_text = f"{bpm} BPM" if bpm is not None else "-- BPM"
+            line1 = "PRESS THE BUTTON"
+            line2 = "TO STOP"
+
+            self._oled.text(
+                bpm_text,
+                self._center_x(bpm_text),
+                self._start_y + self._row_spacing,
+                PIXEL_ON,
+            )
+            self._oled.text(
+                line1,
+                self._center_x(line1),
+                self._start_y + self._row_spacing * 2,
+                PIXEL_ON,
+            )
+            self._oled.text(
+                line2,
+                self._center_x(line2),
+                self._start_y + self._row_spacing * 3,
+                PIXEL_ON,
+            )
+
+        self._oled.show()
+
+    def show_results(
+        self, mean_hr, mean_ppi, rmssd, sdnn, sns=None, pns=None, timestamp=None
+    ):
+        self._oled.fill(PIXEL_OFF)
+        lines = [
+            f"MEAN HR : {mean_hr if mean_hr is not None else '--'}",
+            f"MEAN PPI: {mean_ppi if mean_ppi is not None else '--'}",
+            f"RMSSD   : {rmssd if rmssd is not None else '--'}",
+            f"SDNN    : {sdnn if sdnn is not None else '--'}",
+        ]
+
+        if sns is not None:
+            lines.append(f"SNS     : {sns}")
+        if pns is not None:
+            lines.append(f"PNS     : {pns}")
+
+        has_timestamp = bool(timestamp)
+        total_lines = len(lines) + (1 if has_timestamp else 0)
+        spacing = self._result_spacing if total_lines > 4 else self._row_spacing
+        current_y = self._result_start_y if total_lines > 4 else self._start_y
+
+        if has_timestamp:
+            ts_text = str(timestamp)
+            self._oled.text(ts_text, self._center_x(ts_text), current_y, PIXEL_ON)
+            current_y += spacing
+
+        for line in lines:
+            if current_y + self._line_height <= self._height:
+                self._oled.text(line, self._margin_x, current_y, PIXEL_ON)
+            current_y += spacing
+
+        self._oled.show()
