@@ -13,7 +13,8 @@
     ["network.py", "http://localhost:8000/network.py"],
     ["processing.py", "http://localhost:8000/processing.py"],
     ["sampling.py", "http://localhost:8000/sampling.py"],
-    ["storage.py", "http://localhost:8000/storage.py"]
+    ["storage.py", "http://localhost:8000/storage.py"],
+    ["binary.py", "http://localhost:8000/binary.py"]
   ],
   "deps": [],
   "version": "0.1"
