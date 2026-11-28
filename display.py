@@ -1,9 +1,12 @@
+import framebuf
+from time import sleep
+import binary
 from machine import Pin, I2C
 from ssd1306 import SSD1306_I2C
 from config import (DISPLAY_WIDTH,DISPLAY_HEIGHT, I2C_ID, OLED_SCL_PIN, 
                     OLED_SDA_PIN, I2C_FREQUENCY, PIXEL_ON, PIXEL_OFF, 
                     CHAR_WIDTH, LINE_HEIGHT, MARGIN_X, MENU_START_Y, ROW_SPACING,
-                    RESULT_START_Y, RESULT_ROW_SPACING)
+                    RESULT_START_Y, RESULT_ROW_SPACING, ICON_DURATION_MS,ICON_FRAME_DELAY_MS)
 
 class Display:
     def __init__(self):
@@ -31,6 +34,34 @@ class Display:
     def clear(self):
         self._oled.fill(PIXEL_OFF)
         self._oled.show()
+
+    def show_logo(self, menu=None):
+        logo_frame = framebuf.FrameBuffer(
+            binary.angry_bird,
+            DISPLAY_WIDTH,
+            DISPLAY_HEIGHT,
+            framebuf.MONO_HLSB,
+        )
+        start = time.ticks_ms()
+        while True:
+            elapsed = time.ticks_diff(time.ticks_ms(), start)
+            elapsed = min(elapsed, ICON_DURATION_MS)
+            progress = elapsed * DISPLAY_WIDTH // ICON_DURATION_MS
+            self._oled.fill(PIXEL_OFF)
+            self._oled.blit(logo_frame, progress, 0)
+            if menu is not None:
+                if elapsed < ICON_DURATION_MS:
+                    menu.draw(
+                        self,
+                        progress - DISPLAY_WIDTH,
+                        menu.cursor_frame,
+                    )
+                else:
+                    menu.draw(self, 0, menu.cursor_frame)
+            self._oled.show()
+            if elapsed >= ICON_DURATION_MS:
+                break
+            time.sleep_ms(ICON_FRAME_DELAY_MS)
 
     def show_message(self, lines):
         self._oled.fill(PIXEL_OFF)
