@@ -121,12 +121,22 @@ class Display:
 
         self._oled.show()
 
-    def show_waveform(self, samples, scale_mins, scale_maxs):
+    def show_waveform(self, samples, scale_mins, scale_maxs, bpm=None):
         if not samples:
             raise ValueError("Waveform page must contain at least one point")
 
         self._oled.fill(PIXEL_OFF)
         chart_bottom = self._height - 1
+        chart_top = 0
+        if bpm is not None:
+            self._oled.text(
+                "BPM: " + str(bpm),
+                self._margin_x,
+                self._start_y,
+                PIXEL_ON,
+            )
+            chart_top = self._start_y + self._line_height + 2
+        chart_height = chart_bottom - chart_top
         points = []
 
         for sample, sample_min, sample_max in zip(
@@ -135,11 +145,11 @@ class Display:
             sample_range = sample_max - sample_min
             if sample_range:
                 y = chart_bottom - (
-                    (sample - sample_min) * chart_bottom // sample_range
+                    (sample - sample_min) * chart_height // sample_range
                 )
-                y = max(0, min(chart_bottom, y))
+                y = max(chart_top, min(chart_bottom, y))
             else:
-                y = chart_bottom // 2
+                y = chart_top + chart_height // 2
             points.append(y)
 
         if len(points) == 1:

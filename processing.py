@@ -11,8 +11,8 @@ from config import (
     MIN_PPI_FOR_HRV,
     SECONDS_PER_MINUTE,
     PERCENT_DIVISOR,
+    FAST_EDGE_RESET_COUNT,
 )
-
 
 # window size for SMA, for example tune between 3 and 8
 class SMAFilter:
@@ -47,6 +47,7 @@ class HRData:
         self._was_above = False
         self._last_edge = None  # sample index of the previous beat
         self._ppis = []  # recent PPIs in ms
+        self._fast_edges = 0
 
     def add_sample(self, raw_sample):
         # Process one raw sample and return its smoothed value.
@@ -85,10 +86,21 @@ class HRData:
         if self._last_edge is not None:
             ppi = (self._index - self._last_edge) * self._ms_per_sample
             if ppi < MIN_PPI_MS:
-                return  # noise, keep the old reference beat
+                # Re-anchor short intervals so high-frequency noise cannot
+                # repeatedly register as a maximum-rate heartbeat.
+                self._last_edge = self._index
+                self._fast_edges += 1
+                if self._fast_edges >= FAST_EDGE_RESET_COUNT:
+                    # Discard earlier valid intervals after persistent noise.
+                    self._ppis = []
+                return
             if ppi > MAX_PPI_MS:
+                self._ppis = []
+                self._fast_edges = 0
                 self._last_edge = self._index  # missed beat, start over
                 return
+            # A valid interval breaks the sequence of fast edges.
+            self._fast_edges = 0
             self._ppis.append(ppi)
             if len(self._ppis) > MAX_PPI_COUNT:
                 self._ppis.pop(0)
@@ -105,11 +117,28 @@ class HRData:
         return sum(self._ppis) // len(self._ppis)
 
     def bpm(self):
-        # Heart rate from the mean PPI, or None.
+        # Heart rate from recent beats, or None when the signal has gone stale.
+        if (
+            self._last_edge is None
+            or (self._index - self._last_edge) * self._ms_per_sample
+            > MAX_PPI_MS
+        ):
+            return None
         mean = self.mean_ppi()
         if mean is None:
             return None
         return SECONDS_PER_MINUTE * MS_PER_SECOND // mean
+
+    def stable_bpm(self):
+        bpm = self.bpm()
+        if bpm is None or len(self._ppis) < 4:
+            return None
+
+        recent_ppis = self._ppis[-4:]
+        mean_ppi = sum(recent_ppis) // len(recent_ppis)
+        if max(recent_ppis) - min(recent_ppis) > mean_ppi // 5:
+            return None
+        return SECONDS_PER_MINUTE * MS_PER_SECOND // mean_ppi
 
     def sdnn(self):
         # Standard deviation of the PPIs in ms, or None.

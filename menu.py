@@ -5,6 +5,8 @@ from machine import Pin
 from hardware import Encoder
 from display import Display
 from lib.filefifo import Filefifo
+from processing import HRData
+from sampling import RawData
 
 from config import (
     DEBOUNCE_MS,
@@ -69,6 +71,72 @@ class Menu:
     @property
     def cursor_frame(self):
         return self._heart_frame
+
+    def _measure_hr(self, display):
+        flat_line = [0] * DISPLAY_WIDTH
+        display.show_waveform(flat_line, flat_line, flat_line, "--")
+
+        while (
+            self._rot_switch.value() == 0
+            or any(button.value() == 0 for button in self._buttons)
+        ):
+            time.sleep_ms(INPUT_POLL_INTERVAL_MS)
+
+        raw_data = RawData()
+        hr_data = HRData()
+        waveform = []
+        sample_total = 0
+        samples_in_point = 0
+        last_display_update = time.ticks_ms()
+
+        try:
+            while True:
+                while raw_data.has_data():
+                    filtered_sample = hr_data.add_sample(raw_data.get())
+                    sample_total += filtered_sample
+                    samples_in_point += 1
+                    if samples_in_point >= WAVEFORM_SAMPLES_PER_PIXEL:
+                        waveform.append(
+                            sample_total // WAVEFORM_SAMPLES_PER_PIXEL
+                        )
+                        if len(waveform) > DISPLAY_WIDTH:
+                            waveform.pop(0)
+                        sample_total = 0
+                        samples_in_point = 0
+
+                if (
+                    self._rot_switch.value() == 0
+                    or any(button.value() == 0 for button in self._buttons)
+                ):
+                    return
+
+                now = time.ticks_ms()
+                if (
+                    len(waveform) > 1
+                    and time.ticks_diff(now, last_display_update) >= 40
+                ):
+                    bpm = hr_data.stable_bpm()
+                    if bpm is None:
+                        plot_samples = [0] * len(waveform)
+                        scale_mins = plot_samples
+                        scale_maxs = plot_samples
+                    else:
+                        plot_samples = waveform
+                        sample_min = min(waveform)
+                        sample_max = max(waveform)
+                        scale_mins = [sample_min] * len(waveform)
+                        scale_maxs = [sample_max] * len(waveform)
+                    display.show_waveform(
+                        plot_samples,
+                        scale_mins,
+                        scale_maxs,
+                        bpm if bpm is not None else "--",
+                    )
+                    last_display_update = now
+
+                time.sleep_ms(INPUT_POLL_INTERVAL_MS)
+        finally:
+            raw_data.stop()
 
     def _draw_text(self, oled, text, x, y):
         for character in text:
@@ -500,10 +568,13 @@ class Menu:
                 if (
                     pressed
                     and not previous_pressed
-                    and self._selected == HISTORY_INDEX
+                    and self._selected in (MEASURE_HR_INDEX, HISTORY_INDEX)
                 ):
                     self._rotation_accumulator = 0
-                    self._show_measure_hr(display)
+                    if self._selected == MEASURE_HR_INDEX:
+                        self._measure_hr(display)
+                    else:
+                        self._show_measure_hr(display)
                     oled.fill(PIXEL_OFF)
                     self.draw(display, 0)
                     oled.blit(
