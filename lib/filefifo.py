@@ -28,7 +28,7 @@ class Filefifo:
         fail = False
         str = self._file.readline()
         if len(str) > 0:
-            value = int(str.strip())
+            value = int(str)
         else:
             if self._repeat:
                 self._file.seek(0)

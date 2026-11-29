@@ -24,6 +24,9 @@ from config import (
     MENU_SPACE_ADVANCE,
     ENCODER_STEPS_PER_MENU_ITEM,
     INPUT_POLL_INTERVAL_MS,
+    SW0_PIN,
+    SW1_PIN,
+    SW2_PIN,
     WAVEFORM_FILE,
     WAVEFORM_SAMPLES_PER_PIXEL,
     WAVEFORM_PAGE_SAMPLES,
@@ -36,6 +39,11 @@ class Menu:
     def __init__(self):
         self._encoder = Encoder(ROT_A_PIN, ROT_B_PIN)
         self._rot_switch = Pin(ROT_SWITCH_PIN, Pin.IN, Pin.PULL_UP)
+        self._buttons = (
+            Pin(SW0_PIN, Pin.IN, Pin.PULL_UP),
+            Pin(SW1_PIN, Pin.IN, Pin.PULL_UP),
+            Pin(SW2_PIN, Pin.IN, Pin.PULL_UP),
+        )
         self._rotary_press_pending = False
         self._selected = MEASURE_HR_INDEX
         self._rotation_accumulator = 0
@@ -352,6 +360,9 @@ class Menu:
 
             raw_pressed = self._rot_switch.value() == 0
             now = time.ticks_ms()
+            if any(button.value() == 0 for button in self._buttons):
+                return
+
             if raw_pressed != candidate:
                 candidate = raw_pressed
                 candidate_since = now
@@ -493,5 +504,13 @@ class Menu:
                 ):
                     self._rotation_accumulator = 0
                     self._show_measure_hr(display)
+                    oled.fill(PIXEL_OFF)
+                    self.draw(display, 0)
+                    oled.blit(
+                        cursor_frame,
+                        MENU_CURSOR_X,
+                        MENU_TOP_Y + self._selected * MENU_ROW_SPACING,
+                    )
+                    oled.show()
 
             time.sleep_ms(INPUT_POLL_INTERVAL_MS)
