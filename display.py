@@ -76,6 +76,16 @@ class Display:
                 self._oled.text(text, self._center_x(text), y, PIXEL_ON)
         self._oled.show()
 
+    def show_no_signal_prompt(self):
+        self._oled.fill(PIXEL_OFF)
+        lines = ("PLEASE PUT", "FINGER ON", "THE SENSOR")
+        for index, text in enumerate(lines):
+            y = self._start_y + index * self._line_height
+            self._oled.text(text, self._center_x(text), y, PIXEL_ON)
+        line_y = self._height - self._line_height
+        self._oled.line(0, line_y, self._width - 1, line_y, PIXEL_ON)
+        self._oled.show()
+
     def show_menu(self, items, selected):
         self._oled.fill(PIXEL_OFF)
         spacing = self._result_spacing if len(items) > 4 else self._row_spacing

@@ -73,8 +73,7 @@ class Menu:
         return self._heart_frame
 
     def _measure_hr(self, display):
-        flat_line = [0] * DISPLAY_WIDTH
-        display.show_waveform(flat_line, flat_line, flat_line, "--")
+        display.show_no_signal_prompt()
 
         while (
             self._rot_switch.value() == 0
@@ -117,21 +116,18 @@ class Menu:
                 ):
                     bpm = hr_data.stable_bpm()
                     if bpm is None:
-                        plot_samples = [0] * len(waveform)
-                        scale_mins = plot_samples
-                        scale_maxs = plot_samples
+                        display.show_no_signal_prompt()
                     else:
-                        plot_samples = waveform
                         sample_min = min(waveform)
                         sample_max = max(waveform)
                         scale_mins = [sample_min] * len(waveform)
                         scale_maxs = [sample_max] * len(waveform)
-                    display.show_waveform(
-                        plot_samples,
-                        scale_mins,
-                        scale_maxs,
-                        bpm if bpm is not None else "--",
-                    )
+                        display.show_waveform(
+                            waveform,
+                            scale_mins,
+                            scale_maxs,
+                            bpm,
+                        )
                     last_display_update = now
 
                 time.sleep_ms(INPUT_POLL_INTERVAL_MS)
