@@ -88,17 +88,29 @@ class Menu:
         ):
             time.sleep_ms(INPUT_POLL_INTERVAL_MS)
 
-        raw_data = RawData()
-        hr_data = HRData()
-        waveform = []
-        sample_total = 0
-        samples_in_point = 0
-        last_display_update = time.ticks_ms()
+        history_file = self._open_waveform_recording()
+        raw_data = None
+        recorded_samples = []
 
         try:
+            raw_data = RawData()
+            hr_data = HRData()
+            waveform = []
+            sample_total = 0
+            samples_in_point = 0
+            last_display_update = time.ticks_ms()
+
             while True:
                 while raw_data.has_data():
                     filtered_sample = hr_data.add_sample(raw_data.get())
+                    if hr_data.stable_bpm() is not None:
+                        recorded_samples.append(str(filtered_sample))
+                        if len(recorded_samples) >= SAMPLE_RATE:
+                            history_file.write(
+                                "\n".join(recorded_samples) + "\n"
+                            )
+                            recorded_samples = []
+
                     sample_total += filtered_sample
                     samples_in_point += 1
                     if samples_in_point >= WAVEFORM_SAMPLES_PER_PIXEL:
@@ -153,7 +165,23 @@ class Menu:
 
                 time.sleep_ms(INPUT_POLL_INTERVAL_MS)
         finally:
-            raw_data.stop()
+            try:
+                if raw_data is not None:
+                    raw_data.stop()
+            finally:
+                try:
+                    if recorded_samples:
+                        history_file.write(
+                            "\n".join(recorded_samples) + "\n"
+                        )
+                finally:
+                    history_file.close()
+
+    def _open_waveform_recording(self):
+        try:
+            return open(WAVEFORM_FILE, "w")
+        except OSError:
+            return open("/" + WAVEFORM_FILE, "w")
 
     def _draw_text(self, oled, text, x, y):
         for character in text:
