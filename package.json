@@ -14,7 +14,8 @@
     ["processing.py", "http://localhost:8000/processing.py"],
     ["sampling.py", "http://localhost:8000/sampling.py"],
     ["storage.py", "http://localhost:8000/storage.py"],
-    ["binary.py", "http://localhost:8000/binary.py"]
+    ["binary.py", "http://localhost:8000/binary.py"],
+    ["history.txt", "http://localhost:8000/history.txt"]
   ],
   "deps": [],
   "version": "0.1"

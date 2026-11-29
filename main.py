@@ -13,8 +13,6 @@ def main():
         "Monitor",
         "Designed by",
         "Angry Bird Team",
-        "Press any",
-        "button to start",
     ])
 
     sleep(3)

@@ -4,9 +4,11 @@ import time
 from machine import Pin
 from hardware import Encoder
 from display import Display
+from lib.filefifo import Filefifo
 
 from config import (
     DEBOUNCE_MS,
+    SAMPLE_RATE,
     ROT_A_PIN,
     ROT_B_PIN,
     ROT_SWITCH_PIN,
@@ -22,45 +24,26 @@ from config import (
     MENU_SPACE_ADVANCE,
     ENCODER_STEPS_PER_MENU_ITEM,
     INPUT_POLL_INTERVAL_MS,
+    WAVEFORM_FILE,
+    WAVEFORM_SAMPLES_PER_PIXEL,
+    WAVEFORM_PAGE_SAMPLES,
+    MENU_ITEMS,
+    MEASURE_HR_INDEX,
+    HISTORY_INDEX,
 )
-
-MENU_FONT_HEIGHT = len(binary.MENU_FONT["A"])
-MENU_ROW_CONTENT_HEIGHT = max(MENU_FONT_HEIGHT, HEART_HEIGHT)
-
-MENU_ITEMS = (
-    "MEASURE HR",
-    "BASIC HRV ANALYSIS",
-    "KUBIOS",
-    "HISTORY",
-)
-
-def _draw_text(oled, text, x, y):
-    for character in text:
-        glyph = binary.MENU_FONT.get(character)
-        if glyph is None:
-            x += MENU_SPACE_ADVANCE
-            continue
-
-        for row_index, row in enumerate(glyph):
-            for column_index, pixel in enumerate(row):
-                pixel_x = x + column_index
-                pixel_y = y + row_index
-                if (
-                    pixel == "1"
-                    and 0 <= pixel_x < DISPLAY_WIDTH
-                    and 0 <= pixel_y < DISPLAY_HEIGHT
-                ):
-                    oled.pixel(pixel_x, pixel_y, 1)
-
-        x += len(glyph[0]) + MENU_SPACE_ADVANCE
-
 
 class Menu:
     def __init__(self):
         self._encoder = Encoder(ROT_A_PIN, ROT_B_PIN)
         self._rot_switch = Pin(ROT_SWITCH_PIN, Pin.IN, Pin.PULL_UP)
-        self._selected = 0
+        self._rotary_press_pending = False
+        self._selected = MEASURE_HR_INDEX
         self._rotation_accumulator = 0
+        self._menu_font_height = len(binary.MENU_FONT["A"])
+        self._menu_row_content_height = max(
+            self._menu_font_height,
+            HEART_HEIGHT,
+        )
 
         self._heart_frame = framebuf.FrameBuffer(
             binary.heart_8x8,
@@ -79,6 +62,27 @@ class Menu:
     def cursor_frame(self):
         return self._heart_frame
 
+    def _draw_text(self, oled, text, x, y):
+        for character in text:
+            glyph = binary.MENU_FONT.get(character)
+            if glyph is None:
+                x += len(binary.MENU_FONT["A"][0]) + MENU_SPACE_ADVANCE
+                continue
+
+            # row_index is the row number; row is a string of pixels for that row.
+            for row_index, row in enumerate(glyph):
+                for column_index, pixel in enumerate(row):
+                    pixel_x = x + column_index
+                    pixel_y = y + row_index
+                    if (
+                        pixel == "1"
+                        and 0 <= pixel_x < DISPLAY_WIDTH
+                        and 0 <= pixel_y < DISPLAY_HEIGHT
+                    ):
+                        oled.pixel(pixel_x, pixel_y, 1)
+
+            x += len(glyph[0]) + MENU_SPACE_ADVANCE
+
     def draw(self, display, x_offset, cursor_frame=None):
         oled = display._oled
         for index, item in enumerate(MENU_ITEMS):
@@ -94,12 +98,12 @@ class Menu:
                     clear_x,
                     y,
                     clear_right - clear_x,
-                    MENU_ROW_CONTENT_HEIGHT,
+                    self._menu_row_content_height,
                     PIXEL_OFF,
                 )
 
             text_x = MENU_TEXT_X + x_offset
-            _draw_text(oled, item, text_x, y)
+            self._draw_text(oled, item, text_x, y)
 
         if cursor_frame is not None:
             cursor_x = MENU_CURSOR_X + x_offset
@@ -108,6 +112,288 @@ class Menu:
                 and cursor_x + HEART_WIDTH > 0
             ):
                 oled.blit(cursor_frame, cursor_x, MENU_TOP_Y)
+
+    def _show_measure_hr(self, display):
+        display.show_message(["LOADING WAVEFORM"])
+
+        waveform_file = None
+        try:
+            try:
+                waveform_file = Filefifo(
+                    WAVEFORM_PAGE_SAMPLES,
+                    name=WAVEFORM_FILE,
+                    repeat=False,
+                )
+            except OSError:
+                waveform_file = Filefifo(
+                    WAVEFORM_PAGE_SAMPLES,
+                    name="/" + WAVEFORM_FILE,
+                    repeat=False,
+                )
+            state = self._read_waveform_scale(waveform_file)
+            if state is None:
+                display.show_message(["WAVEFORM DATA", "EMPTY"])
+                self._wait_for_rotary_press()
+                return
+
+            page_offsets = [waveform_file.tell()]
+            page_states = [state]
+            page = 0
+            samples, scale_mins, scale_maxs, state, sample_count = (
+                self._read_waveform_page(waveform_file, state)
+            )
+            if not samples:
+                display.show_message(["WAVEFORM DATA", "EMPTY"])
+                self._wait_for_rotary_press()
+                return
+
+            display.show_waveform(samples, scale_mins, scale_maxs)
+            self._browse_waveform(
+                display,
+                waveform_file,
+                page_offsets,
+                page_states,
+                page,
+                state,
+                sample_count,
+            )
+        except (OSError, ValueError):
+            display.show_message(["WAVEFORM FILE", "ERROR"])
+            self._wait_for_rotary_press()
+        finally:
+            if waveform_file is not None:
+                waveform_file.close()
+
+    def _next_waveform_sample(self, waveform_file):
+        try:
+            return waveform_file.get()
+        except RuntimeError as error:
+            if str(error) == "Out of data":
+                return None
+            raise
+
+    def _read_waveform_scale(self, waveform_file):
+        scale_min = None
+        scale_max = None
+        for _ in range(SAMPLE_RATE):
+            sample = self._next_waveform_sample(waveform_file)
+            if sample is None:
+                return None
+            if scale_min is None or sample < scale_min:
+                scale_min = sample
+            if scale_max is None or sample > scale_max:
+                scale_max = sample
+        return (SAMPLE_RATE, scale_min, scale_max, None, None, 0)
+
+    def _read_waveform_page(self, waveform_file, state):
+        (
+            sample_index,
+            scale_min,
+            scale_max,
+            block_min,
+            block_max,
+            block_count,
+        ) = state
+        samples = []
+        scale_mins = []
+        scale_maxs = []
+        samples_read = 0
+
+        for _ in range(DISPLAY_WIDTH):
+            point_scale_min = scale_min
+            point_scale_max = scale_max
+            sample_total = 0
+
+            for _ in range(WAVEFORM_SAMPLES_PER_PIXEL):
+                sample = self._next_waveform_sample(waveform_file)
+                if sample is None:
+                    return (
+                        samples,
+                        scale_mins,
+                        scale_maxs,
+                        (
+                            sample_index,
+                            scale_min,
+                            scale_max,
+                            block_min,
+                            block_max,
+                            block_count,
+                        ),
+                        samples_read,
+                    )
+
+                sample_total += sample
+                samples_read += 1
+                if block_min is None or sample < block_min:
+                    block_min = sample
+                if block_max is None or sample > block_max:
+                    block_max = sample
+                block_count += 1
+                sample_index += 1
+
+                if block_count == SAMPLE_RATE:
+                    scale_min = block_min
+                    scale_max = block_max
+                    block_min = None
+                    block_max = None
+                    block_count = 0
+
+            samples.append(sample_total // WAVEFORM_SAMPLES_PER_PIXEL)
+            scale_mins.append(point_scale_min)
+            scale_maxs.append(point_scale_max)
+
+        state = (
+            sample_index,
+            scale_min,
+            scale_max,
+            block_min,
+            block_max,
+            block_count,
+        )
+        return samples, scale_mins, scale_maxs, state, samples_read
+
+    def _browse_waveform(
+        self,
+        display,
+        waveform_file,
+        page_offsets,
+        page_states,
+        page,
+        state,
+        sample_count,
+    ):
+        while self._rot_switch.value() == 0:
+            time.sleep_ms(INPUT_POLL_INTERVAL_MS)
+
+        waveform_file.seek(page_offsets[page])
+        (
+            current_samples,
+            current_scale_mins,
+            current_scale_maxs,
+            state,
+            sample_count,
+        ) = self._read_waveform_page(waveform_file, page_states[page])
+
+        next_samples = []
+        next_scale_mins = []
+        next_scale_maxs = []
+        scroll_offset = 1
+        candidate = False
+        pressed = False
+        candidate_since = time.ticks_ms()
+        next_update = time.ticks_ms()
+
+        while True:
+            now = time.ticks_ms()
+            if time.ticks_diff(now, next_update) >= 40:
+                if scroll_offset >= DISPLAY_WIDTH:
+                    if not next_samples:
+                        break
+                    current_samples = next_samples
+                    current_scale_mins = next_scale_mins
+                    current_scale_maxs = next_scale_maxs
+                    state = next_state
+                    sample_count = next_sample_count
+                    next_samples = []
+                    next_scale_mins = []
+                    next_scale_maxs = []
+                    scroll_offset = 1
+                    display.show_waveform(
+                        current_samples,
+                        current_scale_mins,
+                        current_scale_maxs,
+                    )
+                else:
+                    if not next_samples and sample_count == WAVEFORM_PAGE_SAMPLES:
+                        page_offset = waveform_file.tell()
+                        (
+                            loaded_samples,
+                            loaded_scale_mins,
+                            loaded_scale_maxs,
+                            loaded_state,
+                            loaded_sample_count,
+                        ) = self._read_waveform_page(
+                            waveform_file,
+                            state,
+                        )
+                        if loaded_samples:
+                            next_samples = loaded_samples
+                            next_scale_mins = loaded_scale_mins
+                            next_scale_maxs = loaded_scale_maxs
+                            next_state = loaded_state
+                            next_sample_count = loaded_sample_count
+
+                    if next_samples:
+                        samples = (
+                            current_samples[scroll_offset:]
+                            + next_samples[:scroll_offset]
+                        )
+                        scale_mins = (
+                            current_scale_mins[scroll_offset:]
+                            + next_scale_mins[:scroll_offset]
+                        )
+                        scale_maxs = (
+                            current_scale_maxs[scroll_offset:]
+                            + next_scale_maxs[:scroll_offset]
+                        )
+                        display.show_waveform(
+                            samples,
+                            scale_mins,
+                            scale_maxs,
+                        )
+                    else:
+                        display.show_waveform(
+                            current_samples,
+                            current_scale_mins,
+                            current_scale_maxs,
+                        )
+                    scroll_offset += 1
+                next_update = now
+
+            raw_pressed = self._rot_switch.value() == 0
+            now = time.ticks_ms()
+            if raw_pressed != candidate:
+                candidate = raw_pressed
+                candidate_since = now
+            elif (
+                candidate != pressed
+                and time.ticks_diff(now, candidate_since) >= DEBOUNCE_MS
+            ):
+                pressed = candidate
+                if pressed:
+                    return
+
+            time.sleep_ms(INPUT_POLL_INTERVAL_MS)
+
+    def _rotary_press_handler(self, pin):
+        if pin.value() == 0:
+            self._rotary_press_pending = True
+
+    def _wait_for_rotary_press(self):
+        self._rotary_press_pending = False
+        self._rot_switch.irq(
+            handler=self._rotary_press_handler,
+            trigger=Pin.IRQ_FALLING,
+            hard=True,
+        )
+
+        try:
+            while True:
+                while not self._rotary_press_pending:
+                    time.sleep_ms(INPUT_POLL_INTERVAL_MS)
+
+                pressed_since = time.ticks_ms()
+                while time.ticks_diff(time.ticks_ms(), pressed_since) < DEBOUNCE_MS:
+                    if self._rot_switch.value() != 0:
+                        break
+                    time.sleep_ms(INPUT_POLL_INTERVAL_MS)
+                else:
+                    return
+
+                self._rotary_press_pending = False
+                time.sleep_ms(INPUT_POLL_INTERVAL_MS)
+        finally:
+            self._rot_switch.irq(handler=None)
 
     def run(self, display):
         oled = display._oled
@@ -199,5 +485,13 @@ class Menu:
                     new_y,
                 )
                 oled.show()
+                #When history is selected, show the waveform
+                if (
+                    pressed
+                    and not previous_pressed
+                    and self._selected == HISTORY_INDEX
+                ):
+                    self._rotation_accumulator = 0
+                    self._show_measure_hr(display)
 
             time.sleep_ms(INPUT_POLL_INTERVAL_MS)

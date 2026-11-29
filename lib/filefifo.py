@@ -28,7 +28,7 @@ class Filefifo:
         fail = False
         str = self._file.readline()
         if len(str) > 0:
-            value = int(str)
+            value = int(str.strip())
         else:
             if self._repeat:
                 self._file.seek(0)
@@ -43,6 +43,15 @@ class Filefifo:
             raise RuntimeError("Out of data")
 
         return value
+
+    def tell(self):
+        return self._file.tell()
+
+    def seek(self, offset):
+        self._file.seek(offset)
+
+    def close(self):
+        self._file.close()
     
     def dropped(self):
         """Return number of dropped items. Mock always returns zero."""

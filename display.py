@@ -121,6 +121,37 @@ class Display:
 
         self._oled.show()
 
+    def show_waveform(self, samples, scale_mins, scale_maxs):
+        if not samples:
+            raise ValueError("Waveform page must contain at least one point")
+
+        self._oled.fill(PIXEL_OFF)
+        chart_bottom = self._height - 1
+        points = []
+
+        for sample, sample_min, sample_max in zip(
+            samples, scale_mins, scale_maxs
+        ):
+            sample_range = sample_max - sample_min
+            if sample_range:
+                y = chart_bottom - (
+                    (sample - sample_min) * chart_bottom // sample_range
+                )
+                y = max(0, min(chart_bottom, y))
+            else:
+                y = chart_bottom // 2
+            points.append(y)
+
+        if len(points) == 1:
+            self._oled.pixel(0, points[0], PIXEL_ON)
+        else:
+            for x in range(1, len(points)):
+                self._oled.line(
+                    x - 1, points[x - 1], x, points[x], PIXEL_ON
+                )
+
+        self._oled.show()
+
     def show_results(
         self, mean_hr, mean_ppi, rmssd, sdnn, sns=None, pns=None, timestamp=None
     ):
