@@ -48,15 +48,21 @@ class HRData:
         self._last_edge = None  # sample index of the previous beat
         self._ppis = []  # recent PPIs in ms
         self._fast_edges = 0
+        self._valid_peak_detected = False
 
     def add_sample(self, raw_sample):
         # Process one raw sample and return its smoothed value.
+        self._valid_peak_detected = False
         smooth = self._filter.update(raw_sample)
         self._index += 1
         if self._threshold is not None:
             self._detect_edge(smooth)
         self._update_threshold(smooth)
         return smooth
+
+    @property
+    def valid_peak_detected(self):
+        return self._valid_peak_detected
 
     def _update_threshold(self, value):
         # Collect min/max; the previous period sets the next threshold.
@@ -78,7 +84,7 @@ class HRData:
         # Register a beat when the signal crosses the threshold upwards.
         is_above = value > self._threshold
         if is_above and not self._was_above:
-            self._register_beat()
+            self._valid_peak_detected = self._register_beat()
         self._was_above = is_above
 
     def _register_beat(self):
@@ -93,18 +99,21 @@ class HRData:
                 if self._fast_edges >= FAST_EDGE_RESET_COUNT:
                     # Discard earlier valid intervals after persistent noise.
                     self._ppis = []
-                return
+                return False
             if ppi > MAX_PPI_MS:
                 self._ppis = []
                 self._fast_edges = 0
                 self._last_edge = self._index  # missed beat, start over
-                return
+                return False
             # A valid interval breaks the sequence of fast edges.
             self._fast_edges = 0
             self._ppis.append(ppi)
             if len(self._ppis) > MAX_PPI_COUNT:
                 self._ppis.pop(0)
+            self._last_edge = self._index
+            return True
         self._last_edge = self._index
+        return False
 
     def latest_ppi(self):
         # Most recent PPI in ms, or None.

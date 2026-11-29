@@ -12,6 +12,9 @@ ADC_0_PIN = 26
 ROT_A_PIN = 10
 ROT_B_PIN = 11
 ROT_SWITCH_PIN = 12
+HEARTBEAT_LED_PINS = (22, 21, 20)
+HEARTBEAT_LED_ON_MS = 500
+HEARTBEAT_LED_MAX_DUTY = 5424  # 8% of the 16-bit PWM range
 
 # timing
 SAMPLE_RATE = 250  # 250hz / 250 times per second

@@ -1,7 +1,7 @@
 import binary
 import framebuf
 import time
-from machine import Pin
+from machine import Pin, PWM
 from hardware import Encoder
 from display import Display
 from lib.filefifo import Filefifo
@@ -29,6 +29,9 @@ from config import (
     SW0_PIN,
     SW1_PIN,
     SW2_PIN,
+    HEARTBEAT_LED_PINS,
+    HEARTBEAT_LED_ON_MS,
+    HEARTBEAT_LED_MAX_DUTY,
     WAVEFORM_FILE,
     WAVEFORM_SAMPLES_PER_PIXEL,
     WAVEFORM_PAGE_SAMPLES,
@@ -46,6 +49,14 @@ class Menu:
             Pin(SW1_PIN, Pin.IN, Pin.PULL_UP),
             Pin(SW2_PIN, Pin.IN, Pin.PULL_UP),
         )
+        self._heartbeat_leds = tuple(
+            PWM(Pin(pin)) for pin in HEARTBEAT_LED_PINS
+        )
+        for led in self._heartbeat_leds:
+            led.freq(1000)
+            led.duty_u16(0)
+        self._heartbeat_led_index = -1
+        self._heartbeat_led_started = None
         self._rotary_press_pending = False
         self._selected = MEASURE_HR_INDEX
         self._rotation_accumulator = 0
@@ -91,6 +102,8 @@ class Menu:
         history_file = self._open_waveform_recording()
         raw_data = None
         recorded_samples = []
+        self._heartbeat_led_index = -1
+        self._heartbeat_led_started = None
 
         try:
             raw_data = RawData()
@@ -103,6 +116,8 @@ class Menu:
             while True:
                 while raw_data.has_data():
                     filtered_sample = hr_data.add_sample(raw_data.get())
+                    if hr_data.valid_peak_detected:
+                        self._flash_next_heartbeat_led(time.ticks_ms())
                     if hr_data.stable_bpm() is not None:
                         recorded_samples.append(str(filtered_sample))
                         if len(recorded_samples) >= SAMPLE_RATE:
@@ -129,17 +144,21 @@ class Menu:
                     return visible_frame
 
                 now = time.ticks_ms()
+                self._update_heartbeat_led(now)
                 if (
                     len(waveform) > 1
                     and time.ticks_diff(now, last_display_update) >= 40
                 ):
                     bpm = hr_data.stable_bpm()
                     if bpm is None:
+                        self._turn_off_heartbeat_leds()
                         display.show_no_signal_prompt()
                         visible_frame = display.draw_no_signal_prompt
                     else:
                         sample_min = min(waveform)
                         sample_max = max(waveform)
+                        if sample_min == sample_max:
+                            self._turn_off_heartbeat_leds()
                         scale_mins = [sample_min] * len(waveform)
                         scale_maxs = [sample_max] * len(waveform)
                         visible_frame = (
@@ -175,13 +194,55 @@ class Menu:
                             "\n".join(recorded_samples) + "\n"
                         )
                 finally:
-                    history_file.close()
+                    try:
+                        self._turn_off_heartbeat_leds()
+                    finally:
+                        history_file.close()
 
     def _open_waveform_recording(self):
         try:
             return open(WAVEFORM_FILE, "w")
         except OSError:
             return open("/" + WAVEFORM_FILE, "w")
+
+    def _flash_next_heartbeat_led(self, now):
+        self._heartbeat_led_index = (
+            self._heartbeat_led_index + 1
+        ) % len(self._heartbeat_leds)
+        for led in self._heartbeat_leds:
+            led.duty_u16(0)
+        self._heartbeat_led_started = now
+
+    def _flash_waveform_peaks(self, peak_events, scroll_offset, now):
+        while peak_events and peak_events[0] < scroll_offset:
+            peak_events.pop(0)
+            self._flash_next_heartbeat_led(now)
+
+    def _update_heartbeat_led(self, now):
+        if self._heartbeat_led_started is None:
+            return
+
+        elapsed = time.ticks_diff(now, self._heartbeat_led_started)
+        if elapsed >= HEARTBEAT_LED_ON_MS:
+            self._heartbeat_leds[self._heartbeat_led_index].duty_u16(0)
+            self._heartbeat_led_started = None
+            return
+
+        fade_duration = HEARTBEAT_LED_ON_MS // 2
+        if elapsed <= fade_duration:
+            duty = HEARTBEAT_LED_MAX_DUTY * elapsed // fade_duration
+        else:
+            duty = (
+                HEARTBEAT_LED_MAX_DUTY
+                * (HEARTBEAT_LED_ON_MS - elapsed)
+                // fade_duration
+            )
+        self._heartbeat_leds[self._heartbeat_led_index].duty_u16(duty)
+
+    def _turn_off_heartbeat_leds(self):
+        for led in self._heartbeat_leds:
+            led.duty_u16(0)
+        self._heartbeat_led_started = None
 
     def _draw_text(self, oled, text, x, y):
         for character in text:
@@ -311,8 +372,11 @@ class Menu:
             self._wait_for_rotary_press()
             return draw_message
         finally:
-            if waveform_file is not None:
-                waveform_file.close()
+            try:
+                if waveform_file is not None:
+                    waveform_file.close()
+            finally:
+                self._turn_off_heartbeat_leds()
 
     def _waveform_drawer(
         self, display, samples, scale_mins, scale_maxs, bpm
@@ -348,7 +412,9 @@ class Menu:
                 scale_max = sample
         return (SAMPLE_RATE, scale_min, scale_max, None, None, 0)
 
-    def _read_waveform_page(self, waveform_file, state, hr_data=None):
+    def _read_waveform_page(
+        self, waveform_file, state, hr_data=None, peak_events=None
+    ):
         (
             sample_index,
             scale_min,
@@ -387,6 +453,13 @@ class Menu:
 
                 if hr_data is not None:
                     hr_data.add_sample(sample)
+                    if (
+                        peak_events is not None
+                        and hr_data.valid_peak_detected
+                    ):
+                        peak_events.append(
+                            samples_read // WAVEFORM_SAMPLES_PER_PIXEL
+                        )
                 sample_total += sample
                 samples_read += 1
                 if block_min is None or sample < block_min:
@@ -435,6 +508,7 @@ class Menu:
         waveform_file.seek(0)
         self._read_waveform_scale(waveform_file, hr_data)
         waveform_file.seek(page_offsets[page])
+        current_peak_events = []
         (
             current_samples,
             current_scale_mins,
@@ -445,6 +519,7 @@ class Menu:
             waveform_file,
             page_states[page],
             hr_data,
+            current_peak_events,
         )
         current_bpm = hr_data.stable_bpm()
         bpm_label = current_bpm if current_bpm is not None else "--"
@@ -478,6 +553,7 @@ class Menu:
         next_samples = []
         next_scale_mins = []
         next_scale_maxs = []
+        next_peak_events = []
         scroll_offset = 1
         candidate = False
         pressed = False
@@ -486,7 +562,18 @@ class Menu:
 
         while True:
             now = time.ticks_ms()
+            self._update_heartbeat_led(now)
             if time.ticks_diff(now, next_update) >= 40:
+                self._flash_waveform_peaks(
+                    current_peak_events,
+                    scroll_offset,
+                    now,
+                )
+                self._flash_waveform_peaks(
+                    next_peak_events,
+                    scroll_offset,
+                    now,
+                )
                 if scroll_offset >= DISPLAY_WIDTH:
                     if not next_samples:
                         break
@@ -504,6 +591,8 @@ class Menu:
                     next_samples = []
                     next_scale_mins = []
                     next_scale_maxs = []
+                    next_peak_events = []
+                    current_peak_events = []
                     scroll_offset = 1
                     visible_frame = self._waveform_drawer(
                         display,
@@ -521,6 +610,7 @@ class Menu:
                 else:
                     if not next_samples and sample_count == WAVEFORM_PAGE_SAMPLES:
                         page_offset = waveform_file.tell()
+                        loaded_peak_events = []
                         (
                             loaded_samples,
                             loaded_scale_mins,
@@ -531,11 +621,13 @@ class Menu:
                             waveform_file,
                             state,
                             hr_data,
+                            loaded_peak_events,
                         )
                         if loaded_samples:
                             next_samples = loaded_samples
                             next_scale_mins = loaded_scale_mins
                             next_scale_maxs = loaded_scale_maxs
+                            next_peak_events = loaded_peak_events
                             next_state = loaded_state
                             next_sample_count = loaded_sample_count
                             next_bpm = hr_data.stable_bpm()
