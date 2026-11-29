@@ -6,7 +6,8 @@ from ssd1306 import SSD1306_I2C
 from config import (DISPLAY_WIDTH,DISPLAY_HEIGHT, I2C_ID, OLED_SCL_PIN, 
                     OLED_SDA_PIN, I2C_FREQUENCY, PIXEL_ON, PIXEL_OFF, 
                     CHAR_WIDTH, LINE_HEIGHT, MARGIN_X, MENU_START_Y, ROW_SPACING,
-                    RESULT_START_Y, RESULT_ROW_SPACING, ICON_DURATION_MS,ICON_FRAME_DELAY_MS)
+                    RESULT_START_Y, RESULT_ROW_SPACING, ICON_FRAME_DELAY_MS,
+                    STARTUP_SLIDE_DURATION_MS)
 
 class Display:
     def __init__(self):
@@ -17,6 +18,12 @@ class Display:
             freq=I2C_FREQUENCY,
         )
         self._oled = SSD1306_I2C(DISPLAY_WIDTH, DISPLAY_HEIGHT, self._i2c)
+        self._logo_frame = framebuf.FrameBuffer(
+            binary.angry_bird,
+            DISPLAY_WIDTH,
+            DISPLAY_HEIGHT,
+            framebuf.MONO_HLSB,
+        )
         self._width = DISPLAY_WIDTH
         self._height = DISPLAY_HEIGHT
         self._char_width = CHAR_WIDTH
@@ -35,38 +42,40 @@ class Display:
         self._oled.fill(PIXEL_OFF)
         self._oled.show()
 
-    def show_logo(self, menu=None):
-        logo_frame = framebuf.FrameBuffer(
-            binary.angry_bird,
-            DISPLAY_WIDTH,
-            DISPLAY_HEIGHT,
-            framebuf.MONO_HLSB,
-        )
+    def draw_logo(self, x_offset):
+        self._oled.blit(self._logo_frame, x_offset, 0)
+
+    def slide_transition(self, outgoing, incoming, reverse=False):
         start = time.ticks_ms()
         while True:
             elapsed = time.ticks_diff(time.ticks_ms(), start)
-            elapsed = min(elapsed, ICON_DURATION_MS)
-            progress = elapsed * DISPLAY_WIDTH // ICON_DURATION_MS
+            elapsed = min(elapsed, STARTUP_SLIDE_DURATION_MS)
+            progress = elapsed * self._width // STARTUP_SLIDE_DURATION_MS
             self._oled.fill(PIXEL_OFF)
-            # Slide a standalone logo in from the right, or transition to the menu.
-            logo_x = DISPLAY_WIDTH - progress if menu is None else -progress
-            self._oled.blit(logo_frame, logo_x, 0)
-            if menu is not None:
-                if elapsed < ICON_DURATION_MS:
-                    menu.draw(
-                        self,
-                        DISPLAY_WIDTH - progress,
-                        menu.cursor_frame,
-                    )
-                else:
-                    menu.draw(self, 0, menu.cursor_frame)
+            if outgoing is not None:
+                outgoing(progress if reverse else -progress)
+            incoming(
+                progress - self._width if reverse else self._width - progress
+            )
             self._oled.show()
-            if elapsed >= ICON_DURATION_MS:
+            if elapsed >= STARTUP_SLIDE_DURATION_MS:
                 break
             time.sleep_ms(ICON_FRAME_DELAY_MS)
 
-    def show_message(self, lines):
-        self._oled.fill(PIXEL_OFF)
+    def show_logo(self, menu=None):
+        if menu is None:
+            self.slide_transition(None, self.draw_logo)
+        else:
+            self.slide_transition(
+                self.draw_logo,
+                lambda x_offset: menu.draw(
+                    self,
+                    x_offset,
+                    menu.cursor_frame,
+                ),
+            )
+
+    def draw_message(self, lines, x_offset=0):
         spacing = self._result_spacing if len(lines) > 4 else self._row_spacing
         total_height = len(lines) * spacing
         start_y = max(self._result_start_y, (self._height - total_height) // 2)
@@ -75,17 +84,47 @@ class Display:
             text = str(lines[i])
             y = start_y + i * spacing
             if y + self._line_height <= self._height:
-                self._oled.text(text, self._center_x(text), y, PIXEL_ON)
+                self._oled.text(
+                    text,
+                    self._center_x(text) + x_offset,
+                    y,
+                    PIXEL_ON,
+                )
+
+    def show_message(self, lines, slide_in=False):
+        if slide_in:
+            self.slide_transition(
+                None,
+                lambda x_offset: self.draw_message(lines, x_offset),
+            )
+            return
+
+        self._oled.fill(PIXEL_OFF)
+        self.draw_message(lines)
         self._oled.show()
 
-    def show_no_signal_prompt(self):
-        self._oled.fill(PIXEL_OFF)
+    def draw_no_signal_prompt(self, x_offset=0):
         lines = ("PLEASE PUT", "FINGER ON", "THE SENSOR")
         for index, text in enumerate(lines):
             y = self._start_y + index * self._line_height
-            self._oled.text(text, self._center_x(text), y, PIXEL_ON)
+            self._oled.text(
+                text,
+                self._center_x(text) + x_offset,
+                y,
+                PIXEL_ON,
+            )
         line_y = self._height - self._line_height
-        self._oled.line(0, line_y, self._width - 1, line_y, PIXEL_ON)
+        self._oled.line(
+            x_offset,
+            line_y,
+            self._width - 1 + x_offset,
+            line_y,
+            PIXEL_ON,
+        )
+
+    def show_no_signal_prompt(self):
+        self._oled.fill(PIXEL_OFF)
+        self.draw_no_signal_prompt()
         self._oled.show()
 
     def show_menu(self, items, selected):
@@ -133,17 +172,18 @@ class Display:
 
         self._oled.show()
 
-    def show_waveform(self, samples, scale_mins, scale_maxs, bpm=None):
+    def draw_waveform(
+        self, samples, scale_mins, scale_maxs, bpm=None, x_offset=0
+    ):
         if not samples:
             raise ValueError("Waveform page must contain at least one point")
 
-        self._oled.fill(PIXEL_OFF)
         chart_bottom = self._height - 1
         chart_top = 0
         if bpm is not None:
             self._oled.text(
                 "BPM: " + str(bpm),
-                self._margin_x,
+                self._margin_x + x_offset,
                 self._start_y,
                 PIXEL_ON,
             )
@@ -165,13 +205,20 @@ class Display:
             points.append(y)
 
         if len(points) == 1:
-            self._oled.pixel(0, points[0], PIXEL_ON)
+            self._oled.pixel(x_offset, points[0], PIXEL_ON)
         else:
             for x in range(1, len(points)):
                 self._oled.line(
-                    x - 1, points[x - 1], x, points[x], PIXEL_ON
+                    x - 1 + x_offset,
+                    points[x - 1],
+                    x + x_offset,
+                    points[x],
+                    PIXEL_ON,
                 )
 
+    def show_waveform(self, samples, scale_mins, scale_maxs, bpm=None):
+        self._oled.fill(PIXEL_OFF)
+        self.draw_waveform(samples, scale_mins, scale_maxs, bpm)
         self._oled.show()
 
     def show_results(

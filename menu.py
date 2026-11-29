@@ -72,8 +72,15 @@ class Menu:
     def cursor_frame(self):
         return self._heart_frame
 
-    def _measure_hr(self, display):
-        display.show_no_signal_prompt()
+    def _measure_hr(self, display, outgoing=None):
+        visible_frame = display.draw_no_signal_prompt
+        if outgoing is None:
+            display.show_no_signal_prompt()
+        else:
+            display.slide_transition(
+                outgoing,
+                visible_frame,
+            )
 
         while (
             self._rot_switch.value() == 0
@@ -107,7 +114,7 @@ class Menu:
                     self._rot_switch.value() == 0
                     or any(button.value() == 0 for button in self._buttons)
                 ):
-                    return
+                    return visible_frame
 
                 now = time.ticks_ms()
                 if (
@@ -117,11 +124,25 @@ class Menu:
                     bpm = hr_data.stable_bpm()
                     if bpm is None:
                         display.show_no_signal_prompt()
+                        visible_frame = display.draw_no_signal_prompt
                     else:
                         sample_min = min(waveform)
                         sample_max = max(waveform)
                         scale_mins = [sample_min] * len(waveform)
                         scale_maxs = [sample_max] * len(waveform)
+                        visible_frame = (
+                            lambda x_offset,
+                            waveform=waveform,
+                            scale_mins=scale_mins,
+                            scale_maxs=scale_maxs,
+                            bpm=bpm: display.draw_waveform(
+                                waveform,
+                                scale_mins,
+                                scale_maxs,
+                                bpm,
+                                x_offset,
+                            )
+                        )
                         display.show_waveform(
                             waveform,
                             scale_mins,
@@ -179,15 +200,28 @@ class Menu:
 
         if cursor_frame is not None:
             cursor_x = MENU_CURSOR_X + x_offset
+            cursor_y = MENU_TOP_Y + self._selected * MENU_ROW_SPACING
             if (
                 cursor_x < DISPLAY_WIDTH
                 and cursor_x + HEART_WIDTH > 0
+                and cursor_y < DISPLAY_HEIGHT
+                and cursor_y + HEART_HEIGHT > 0
             ):
-                oled.blit(cursor_frame, cursor_x, MENU_TOP_Y)
+                oled.blit(cursor_frame, cursor_x, cursor_y)
 
-    def _show_measure_hr(self, display):
-        display.show_message(["LOADING WAVEFORM"])
+    def _show_history_message(self, display, lines, outgoing):
+        draw_message = lambda x_offset: display.draw_message(
+            lines,
+            x_offset,
+        )
+        if outgoing is None:
+            display.show_message(lines)
+        else:
+            display.slide_transition(outgoing, draw_message)
+        return draw_message
 
+    def _show_measure_hr(self, display, outgoing=None):
+        outgoing_state = [outgoing]
         waveform_file = None
         try:
             try:
@@ -204,9 +238,14 @@ class Menu:
                 )
             state = self._read_waveform_scale(waveform_file)
             if state is None:
-                display.show_message(["WAVEFORM DATA", "EMPTY"])
+                draw_message = self._show_history_message(
+                    display,
+                    ["WAVEFORM DATA", "EMPTY"],
+                    outgoing_state[0],
+                )
+                outgoing_state[0] = None
                 self._wait_for_rotary_press()
-                return
+                return draw_message
 
             page_offsets = [waveform_file.tell()]
             page_states = [state]
@@ -215,11 +254,16 @@ class Menu:
                 self._read_waveform_page(waveform_file, state)
             )
             if not samples:
-                display.show_message(["WAVEFORM DATA", "EMPTY"])
+                draw_message = self._show_history_message(
+                    display,
+                    ["WAVEFORM DATA", "EMPTY"],
+                    outgoing_state[0],
+                )
+                outgoing_state[0] = None
                 self._wait_for_rotary_press()
-                return
+                return draw_message
 
-            self._browse_waveform(
+            return self._browse_waveform(
                 display,
                 waveform_file,
                 page_offsets,
@@ -227,13 +271,31 @@ class Menu:
                 page,
                 state,
                 sample_count,
+                outgoing_state,
             )
         except (OSError, ValueError):
-            display.show_message(["WAVEFORM FILE", "ERROR"])
+            draw_message = self._show_history_message(
+                display,
+                ["WAVEFORM FILE", "ERROR"],
+                outgoing_state[0],
+            )
+            outgoing_state[0] = None
             self._wait_for_rotary_press()
+            return draw_message
         finally:
             if waveform_file is not None:
                 waveform_file.close()
+
+    def _waveform_drawer(
+        self, display, samples, scale_mins, scale_maxs, bpm
+    ):
+        return lambda x_offset: display.draw_waveform(
+            samples,
+            scale_mins,
+            scale_maxs,
+            bpm,
+            x_offset,
+        )
 
     def _next_waveform_sample(self, waveform_file):
         try:
@@ -336,6 +398,7 @@ class Menu:
         page,
         state,
         sample_count,
+        outgoing_state,
     ):
         while self._rot_switch.value() == 0:
             time.sleep_ms(INPUT_POLL_INTERVAL_MS)
@@ -356,6 +419,33 @@ class Menu:
             hr_data,
         )
         current_bpm = hr_data.stable_bpm()
+        bpm_label = current_bpm if current_bpm is not None else "--"
+        visible_frame = self._waveform_drawer(
+            display,
+            current_samples,
+            current_scale_mins,
+            current_scale_maxs,
+            bpm_label,
+        )
+        if outgoing_state[0] is None:
+            display.show_waveform(
+                current_samples,
+                current_scale_mins,
+                current_scale_maxs,
+                bpm_label,
+            )
+        else:
+            display.slide_transition(
+                outgoing_state[0],
+                lambda x_offset: display.draw_waveform(
+                    current_samples,
+                    current_scale_mins,
+                    current_scale_maxs,
+                    bpm_label,
+                    x_offset,
+                ),
+            )
+            outgoing_state[0] = None
 
         next_samples = []
         next_scale_mins = []
@@ -378,15 +468,27 @@ class Menu:
                     state = next_state
                     sample_count = next_sample_count
                     current_bpm = next_bpm
+                    bpm_label = (
+                        current_bpm
+                        if current_bpm is not None
+                        else "--"
+                    )
                     next_samples = []
                     next_scale_mins = []
                     next_scale_maxs = []
                     scroll_offset = 1
+                    visible_frame = self._waveform_drawer(
+                        display,
+                        current_samples,
+                        current_scale_mins,
+                        current_scale_maxs,
+                        bpm_label,
+                    )
                     display.show_waveform(
                         current_samples,
                         current_scale_mins,
                         current_scale_maxs,
-                        current_bpm if current_bpm is not None else "--",
+                        bpm_label,
                     )
                 else:
                     if not next_samples and sample_count == WAVEFORM_PAGE_SAMPLES:
@@ -423,18 +525,42 @@ class Menu:
                             current_scale_maxs[scroll_offset:]
                             + next_scale_maxs[:scroll_offset]
                         )
+                        bpm_label = (
+                            current_bpm
+                            if current_bpm is not None
+                            else "--"
+                        )
+                        visible_frame = self._waveform_drawer(
+                            display,
+                            samples,
+                            scale_mins,
+                            scale_maxs,
+                            bpm_label,
+                        )
                         display.show_waveform(
                             samples,
                             scale_mins,
                             scale_maxs,
-                            current_bpm if current_bpm is not None else "--",
+                            bpm_label,
                         )
                     else:
+                        bpm_label = (
+                            current_bpm
+                            if current_bpm is not None
+                            else "--"
+                        )
+                        visible_frame = self._waveform_drawer(
+                            display,
+                            current_samples,
+                            current_scale_mins,
+                            current_scale_maxs,
+                            bpm_label,
+                        )
                         display.show_waveform(
                             current_samples,
                             current_scale_mins,
                             current_scale_maxs,
-                            current_bpm if current_bpm is not None else "--",
+                            bpm_label,
                         )
                     scroll_offset += 1
                 next_update = now
@@ -442,7 +568,7 @@ class Menu:
             raw_pressed = self._rot_switch.value() == 0
             now = time.ticks_ms()
             if any(button.value() == 0 for button in self._buttons):
-                return
+                return visible_frame
 
             if raw_pressed != candidate:
                 candidate = raw_pressed
@@ -453,13 +579,32 @@ class Menu:
             ):
                 pressed = candidate
                 if pressed:
-                    return
+                    return visible_frame
 
             time.sleep_ms(INPUT_POLL_INTERVAL_MS)
+
+        return visible_frame
 
     def _rotary_press_handler(self, pin):
         if pin.value() == 0:
             self._rotary_press_pending = True
+
+    def wait_for_any_button(self):
+        buttons = self._buttons + (self._rot_switch,)
+        while True:
+            if any(button.value() == 0 for button in buttons):
+                pressed_since = time.ticks_ms()
+                while (
+                    any(button.value() == 0 for button in buttons)
+                    and time.ticks_diff(time.ticks_ms(), pressed_since)
+                    < DEBOUNCE_MS
+                ):
+                    time.sleep_ms(INPUT_POLL_INTERVAL_MS)
+                if any(button.value() == 0 for button in buttons):
+                    while any(button.value() == 0 for button in buttons):
+                        time.sleep_ms(INPUT_POLL_INTERVAL_MS)
+                    return
+            time.sleep_ms(INPUT_POLL_INTERVAL_MS)
 
     def _wait_for_rotary_press(self):
         self._rotary_press_pending = False
@@ -487,18 +632,18 @@ class Menu:
         finally:
             self._rot_switch.irq(handler=None)
 
-    def run(self, display):
+    def run(self, display, outgoing=None):
         oled = display._oled
         pressed = self._rot_switch.value() == 0
-        self.draw(display, 0)
         cursor_frame = (
             self._inverted_heart_frame
             if pressed
             else self._heart_frame
         )
-        selected_y = MENU_TOP_Y + self._selected * MENU_ROW_SPACING
-        oled.blit(cursor_frame, MENU_CURSOR_X, selected_y)
-        oled.show()
+        display.slide_transition(
+            outgoing,
+            lambda x_offset: self.draw(display, x_offset, cursor_frame),
+        )
 
         candidate = pressed
         candidate_since = time.ticks_ms()
@@ -584,17 +729,31 @@ class Menu:
                     and self._selected in (MEASURE_HR_INDEX, HISTORY_INDEX)
                 ):
                     self._rotation_accumulator = 0
-                    if self._selected == MEASURE_HR_INDEX:
-                        self._measure_hr(display)
-                    else:
-                        self._show_measure_hr(display)
-                    oled.fill(PIXEL_OFF)
-                    self.draw(display, 0)
-                    oled.blit(
+                    outgoing = lambda x_offset: self.draw(
+                        display,
+                        x_offset,
                         cursor_frame,
-                        MENU_CURSOR_X,
-                        MENU_TOP_Y + self._selected * MENU_ROW_SPACING,
                     )
-                    oled.show()
+                    if self._selected == MEASURE_HR_INDEX:
+                        returning = self._measure_hr(display, outgoing)
+                    else:
+                        returning = self._show_measure_hr(display, outgoing)
+                    pressed = self._rot_switch.value() == 0
+                    candidate = pressed
+                    cursor_frame = (
+                        self._inverted_heart_frame
+                        if pressed
+                        else self._heart_frame
+                    )
+                    candidate_since = time.ticks_ms()
+                    display.slide_transition(
+                        returning,
+                        lambda x_offset: self.draw(
+                            display,
+                            x_offset,
+                            cursor_frame,
+                        ),
+                        reverse=True,
+                    )
 
             time.sleep_ms(INPUT_POLL_INTERVAL_MS)
