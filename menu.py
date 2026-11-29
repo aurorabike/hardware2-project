@@ -219,7 +219,6 @@ class Menu:
                 self._wait_for_rotary_press()
                 return
 
-            display.show_waveform(samples, scale_mins, scale_maxs)
             self._browse_waveform(
                 display,
                 waveform_file,
@@ -244,20 +243,22 @@ class Menu:
                 return None
             raise
 
-    def _read_waveform_scale(self, waveform_file):
+    def _read_waveform_scale(self, waveform_file, hr_data=None):
         scale_min = None
         scale_max = None
         for _ in range(SAMPLE_RATE):
             sample = self._next_waveform_sample(waveform_file)
             if sample is None:
                 return None
+            if hr_data is not None:
+                hr_data.add_sample(sample)
             if scale_min is None or sample < scale_min:
                 scale_min = sample
             if scale_max is None or sample > scale_max:
                 scale_max = sample
         return (SAMPLE_RATE, scale_min, scale_max, None, None, 0)
 
-    def _read_waveform_page(self, waveform_file, state):
+    def _read_waveform_page(self, waveform_file, state, hr_data=None):
         (
             sample_index,
             scale_min,
@@ -294,6 +295,8 @@ class Menu:
                         samples_read,
                     )
 
+                if hr_data is not None:
+                    hr_data.add_sample(sample)
                 sample_total += sample
                 samples_read += 1
                 if block_min is None or sample < block_min:
@@ -337,6 +340,9 @@ class Menu:
         while self._rot_switch.value() == 0:
             time.sleep_ms(INPUT_POLL_INTERVAL_MS)
 
+        hr_data = HRData()
+        waveform_file.seek(0)
+        self._read_waveform_scale(waveform_file, hr_data)
         waveform_file.seek(page_offsets[page])
         (
             current_samples,
@@ -344,7 +350,12 @@ class Menu:
             current_scale_maxs,
             state,
             sample_count,
-        ) = self._read_waveform_page(waveform_file, page_states[page])
+        ) = self._read_waveform_page(
+            waveform_file,
+            page_states[page],
+            hr_data,
+        )
+        current_bpm = hr_data.stable_bpm()
 
         next_samples = []
         next_scale_mins = []
@@ -366,6 +377,7 @@ class Menu:
                     current_scale_maxs = next_scale_maxs
                     state = next_state
                     sample_count = next_sample_count
+                    current_bpm = next_bpm
                     next_samples = []
                     next_scale_mins = []
                     next_scale_maxs = []
@@ -374,6 +386,7 @@ class Menu:
                         current_samples,
                         current_scale_mins,
                         current_scale_maxs,
+                        current_bpm if current_bpm is not None else "--",
                     )
                 else:
                     if not next_samples and sample_count == WAVEFORM_PAGE_SAMPLES:
@@ -387,6 +400,7 @@ class Menu:
                         ) = self._read_waveform_page(
                             waveform_file,
                             state,
+                            hr_data,
                         )
                         if loaded_samples:
                             next_samples = loaded_samples
@@ -394,6 +408,7 @@ class Menu:
                             next_scale_maxs = loaded_scale_maxs
                             next_state = loaded_state
                             next_sample_count = loaded_sample_count
+                            next_bpm = hr_data.stable_bpm()
 
                     if next_samples:
                         samples = (
@@ -412,12 +427,14 @@ class Menu:
                             samples,
                             scale_mins,
                             scale_maxs,
+                            current_bpm if current_bpm is not None else "--",
                         )
                     else:
                         display.show_waveform(
                             current_samples,
                             current_scale_mins,
                             current_scale_maxs,
+                            current_bpm if current_bpm is not None else "--",
                         )
                     scroll_offset += 1
                 next_update = now
