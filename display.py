@@ -48,12 +48,14 @@ class Display:
             elapsed = min(elapsed, ICON_DURATION_MS)
             progress = elapsed * DISPLAY_WIDTH // ICON_DURATION_MS
             self._oled.fill(PIXEL_OFF)
-            self._oled.blit(logo_frame, progress, 0)
+            # Slide a standalone logo in from the right, or transition to the menu.
+            logo_x = DISPLAY_WIDTH - progress if menu is None else -progress
+            self._oled.blit(logo_frame, logo_x, 0)
             if menu is not None:
                 if elapsed < ICON_DURATION_MS:
                     menu.draw(
                         self,
-                        progress - DISPLAY_WIDTH,
+                        DISPLAY_WIDTH - progress,
                         menu.cursor_frame,
                     )
                 else:
