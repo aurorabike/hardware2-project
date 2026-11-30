@@ -75,32 +75,43 @@ class Display:
                 ),
             )
 
-    def draw_message(self, lines, x_offset=0):
+    def draw_message(self, lines, x_offset=0, align_left=False):
         spacing = self._result_spacing if len(lines) > 4 else self._row_spacing
         total_height = len(lines) * spacing
-        start_y = max(self._result_start_y, (self._height - total_height) // 2)
+        if len(lines) > 4:
+            start_y = max(0, (self._height - total_height) // 2)
+        else:
+            start_y = max(
+                self._result_start_y,
+                (self._height - total_height) // 2,
+            )
 
         for i in range(len(lines)):
             text = str(lines[i])
             y = start_y + i * spacing
             if y + self._line_height <= self._height:
+                x = x_offset if align_left else self._center_x(text) + x_offset
                 self._oled.text(
                     text,
-                    self._center_x(text) + x_offset,
+                    x,
                     y,
                     PIXEL_ON,
                 )
 
-    def show_message(self, lines, slide_in=False):
+    def show_message(self, lines, slide_in=False, align_left=False):
         if slide_in:
             self.slide_transition(
                 None,
-                lambda x_offset: self.draw_message(lines, x_offset),
+                lambda x_offset: self.draw_message(
+                    lines,
+                    x_offset,
+                    align_left=align_left,
+                ),
             )
             return
 
         self._oled.fill(PIXEL_OFF)
-        self.draw_message(lines)
+        self.draw_message(lines, align_left=align_left)
         self._oled.show()
 
     def draw_no_signal_prompt(self, x_offset=0):
@@ -173,21 +184,30 @@ class Display:
         self._oled.show()
 
     def draw_waveform(
-        self, samples, scale_mins, scale_maxs, bpm=None, x_offset=0
+        self,
+        samples,
+        scale_mins,
+        scale_maxs,
+        bpm=None,
+        x_offset=0,
+        label=None,
     ):
         if not samples:
             raise ValueError("Waveform page must contain at least one point")
 
         chart_bottom = self._height - 1
         chart_top = 0
-        if bpm is not None:
-            self._oled.text(
-                "BPM: " + str(bpm),
-                self._margin_x + x_offset,
-                self._start_y,
-                PIXEL_ON,
-            )
-            chart_top = self._start_y + self._line_height + 2
+        if label is not None:
+            bpm_text = label
+        else:
+            bpm_text = "BPM: --" if bpm is None else "BPM: " + str(bpm)
+        self._oled.text(
+            bpm_text,
+            self._margin_x + x_offset,
+            self._start_y,
+            PIXEL_ON,
+        )
+        chart_top = self._start_y + self._line_height + 2
         chart_height = chart_bottom - chart_top
         points = []
 
@@ -216,13 +236,21 @@ class Display:
                     PIXEL_ON,
                 )
 
-    def show_waveform(self, samples, scale_mins, scale_maxs, bpm=None):
+    def show_waveform(self, samples, scale_mins, scale_maxs, bpm=None, label=None):
         self._oled.fill(PIXEL_OFF)
-        self.draw_waveform(samples, scale_mins, scale_maxs, bpm)
+        self.draw_waveform(samples, scale_mins, scale_maxs, bpm, label=label)
         self._oled.show()
 
     def show_results(
-        self, mean_hr, mean_ppi, rmssd, sdnn, sns=None, pns=None, timestamp=None
+        self,
+        mean_hr,
+        mean_ppi,
+        rmssd,
+        sdnn,
+        sns=None,
+        pns=None,
+        timestamp=None,
+        status=None,
     ):
         self._oled.fill(PIXEL_OFF)
         lines = [
@@ -236,6 +264,11 @@ class Display:
             lines.append(f"SNS     : {sns}")
         if pns is not None:
             lines.append(f"PNS     : {pns}")
+        if status is not None:
+            if isinstance(status, (list, tuple)):
+                lines.extend(str(line) for line in status)
+            else:
+                lines.append(str(status))
 
         has_timestamp = bool(timestamp)
         total_lines = len(lines) + (1 if has_timestamp else 0)
@@ -248,7 +281,7 @@ class Display:
             current_y += spacing
 
         for line in lines:
-            if current_y + self._line_height <= self._height:
+            if current_y + self._line_height - 2 <= self._height:
                 self._oled.text(line, self._margin_x, current_y, PIXEL_ON)
             current_y += spacing
 

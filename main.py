@@ -9,7 +9,7 @@ def main():
         "Heart Rate",
         "Monitor",
         "Designed by",
-        "Angry Bird Team",
+        "Team Angry Birds",
         "PUSH ANY BUTTON",
         "TO START",
     ]

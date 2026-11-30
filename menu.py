@@ -4,9 +4,10 @@ import time
 from machine import Pin, PWM
 from hardware import Encoder
 from display import Display
-from lib.filefifo import Filefifo
 from processing import HRData
 from sampling import RawData
+from storage import clear_hrv_history, load_hrv_history, save_hrv_record
+from kubios_mqtt import request_kubios_analysis
 
 from config import (
     DEBOUNCE_MS,
@@ -32,13 +33,15 @@ from config import (
     HEARTBEAT_LED_PINS,
     HEARTBEAT_LED_ON_MS,
     HEARTBEAT_LED_MAX_DUTY,
-    WAVEFORM_FILE,
-    WAVEFORM_SAMPLES_PER_PIXEL,
-    WAVEFORM_PAGE_SAMPLES,
+    HRV_CAPTURE_SECONDS,
+    LIVE_WAVEFORM_SAMPLES_PER_PIXEL,
     MENU_ITEMS,
     MEASURE_HR_INDEX,
+    BASIC_HRV_INDEX,
+    KUBIOS_INDEX,
     HISTORY_INDEX,
 )
+
 
 class Menu:
     def __init__(self):
@@ -49,15 +52,12 @@ class Menu:
             Pin(SW1_PIN, Pin.IN, Pin.PULL_UP),
             Pin(SW2_PIN, Pin.IN, Pin.PULL_UP),
         )
-        self._heartbeat_leds = tuple(
-            PWM(Pin(pin)) for pin in HEARTBEAT_LED_PINS
-        )
+        self._heartbeat_leds = tuple(PWM(Pin(pin)) for pin in HEARTBEAT_LED_PINS)
         for led in self._heartbeat_leds:
             led.freq(1000)
             led.duty_u16(0)
         self._heartbeat_led_index = -1
         self._heartbeat_led_started = None
-        self._rotary_press_pending = False
         self._selected = MEASURE_HR_INDEX
         self._rotation_accumulator = 0
         self._menu_font_height = len(binary.MENU_FONT["A"])
@@ -93,15 +93,12 @@ class Menu:
                 visible_frame,
             )
 
-        while (
-            self._rot_switch.value() == 0
-            or any(button.value() == 0 for button in self._buttons)
+        while self._rot_switch.value() == 0 or any(
+            button.value() == 0 for button in self._buttons
         ):
             time.sleep_ms(INPUT_POLL_INTERVAL_MS)
 
-        history_file = self._open_waveform_recording()
         raw_data = None
-        recorded_samples = []
         self._heartbeat_led_index = -1
         self._heartbeat_led_started = None
 
@@ -112,34 +109,25 @@ class Menu:
             sample_total = 0
             samples_in_point = 0
             last_display_update = time.ticks_ms()
+            signal_was_present = False
 
             while True:
                 while raw_data.has_data():
                     filtered_sample = hr_data.add_sample(raw_data.get())
                     if hr_data.valid_peak_detected:
                         self._flash_next_heartbeat_led(time.ticks_ms())
-                    if hr_data.stable_bpm() is not None:
-                        recorded_samples.append(str(filtered_sample))
-                        if len(recorded_samples) >= SAMPLE_RATE:
-                            history_file.write(
-                                "\n".join(recorded_samples) + "\n"
-                            )
-                            recorded_samples = []
 
                     sample_total += filtered_sample
                     samples_in_point += 1
-                    if samples_in_point >= WAVEFORM_SAMPLES_PER_PIXEL:
-                        waveform.append(
-                            sample_total // WAVEFORM_SAMPLES_PER_PIXEL
-                        )
+                    if samples_in_point >= LIVE_WAVEFORM_SAMPLES_PER_PIXEL:
+                        waveform.append(sample_total // LIVE_WAVEFORM_SAMPLES_PER_PIXEL)
                         if len(waveform) > DISPLAY_WIDTH:
                             waveform.pop(0)
                         sample_total = 0
                         samples_in_point = 0
 
-                if (
-                    self._rot_switch.value() == 0
-                    or any(button.value() == 0 for button in self._buttons)
+                if self._rot_switch.value() == 0 or any(
+                    button.value() == 0 for button in self._buttons
                 ):
                     return visible_frame
 
@@ -149,37 +137,35 @@ class Menu:
                     len(waveform) > 1
                     and time.ticks_diff(now, last_display_update) >= 40
                 ):
-                    bpm = hr_data.stable_bpm()
-                    if bpm is None:
+                    bpm = hr_data.bpm()
+                    signal_present = hr_data.has_recent_peak()
+                    if signal_present and not signal_was_present:
+                        waveform = waveform[-(DISPLAY_WIDTH // 4) :]
+                    signal_was_present = signal_present
+                    if not signal_present:
                         self._turn_off_heartbeat_leds()
-                        display.show_no_signal_prompt()
-                        visible_frame = display.draw_no_signal_prompt
-                    else:
-                        sample_min = min(waveform)
-                        sample_max = max(waveform)
-                        if sample_min == sample_max:
-                            self._turn_off_heartbeat_leds()
-                        scale_mins = [sample_min] * len(waveform)
-                        scale_maxs = [sample_max] * len(waveform)
-                        visible_frame = (
-                            lambda x_offset,
-                            waveform=waveform,
-                            scale_mins=scale_mins,
-                            scale_maxs=scale_maxs,
-                            bpm=bpm: display.draw_waveform(
-                                waveform,
-                                scale_mins,
-                                scale_maxs,
-                                bpm,
-                                x_offset,
-                            )
-                        )
-                        display.show_waveform(
-                            waveform,
-                            scale_mins,
-                            scale_maxs,
-                            bpm,
-                        )
+                    sample_min = min(waveform)
+                    sample_max = max(waveform)
+                    if sample_min == sample_max:
+                        self._turn_off_heartbeat_leds()
+                    scale_mins = [sample_min] * len(waveform)
+                    scale_maxs = [sample_max] * len(waveform)
+                    label = None if signal_present else "PLACE FINGER"
+                    visible_frame = lambda x_offset, waveform=waveform, scale_mins=scale_mins, scale_maxs=scale_maxs, bpm=bpm, label=label: display.draw_waveform(
+                        waveform,
+                        scale_mins,
+                        scale_maxs,
+                        bpm,
+                        x_offset,
+                        label,
+                    )
+                    display.show_waveform(
+                        waveform,
+                        scale_mins,
+                        scale_maxs,
+                        bpm,
+                        label=label,
+                    )
                     last_display_update = now
 
                 time.sleep_ms(INPUT_POLL_INTERVAL_MS)
@@ -188,35 +174,15 @@ class Menu:
                 if raw_data is not None:
                     raw_data.stop()
             finally:
-                try:
-                    if recorded_samples:
-                        history_file.write(
-                            "\n".join(recorded_samples) + "\n"
-                        )
-                finally:
-                    try:
-                        self._turn_off_heartbeat_leds()
-                    finally:
-                        history_file.close()
-
-    def _open_waveform_recording(self):
-        try:
-            return open(WAVEFORM_FILE, "w")
-        except OSError:
-            return open("/" + WAVEFORM_FILE, "w")
+                self._turn_off_heartbeat_leds()
 
     def _flash_next_heartbeat_led(self, now):
-        self._heartbeat_led_index = (
-            self._heartbeat_led_index + 1
-        ) % len(self._heartbeat_leds)
+        self._heartbeat_led_index = (self._heartbeat_led_index + 1) % len(
+            self._heartbeat_leds
+        )
         for led in self._heartbeat_leds:
             led.duty_u16(0)
         self._heartbeat_led_started = now
-
-    def _flash_waveform_peaks(self, peak_events, scroll_offset, now):
-        while peak_events and peak_events[0] < scroll_offset:
-            peak_events.pop(0)
-            self._flash_next_heartbeat_led(now)
 
     def _update_heartbeat_led(self, now):
         if self._heartbeat_led_started is None:
@@ -298,398 +264,368 @@ class Menu:
             ):
                 oled.blit(cursor_frame, cursor_x, cursor_y)
 
-    def _show_history_message(self, display, lines, outgoing):
-        draw_message = lambda x_offset: display.draw_message(
+    def _capture_hrv_record(self, display, outgoing=None):
+        capture_samples = SAMPLE_RATE * HRV_CAPTURE_SECONDS
+        visible_frame = display.draw_no_signal_prompt
+        if outgoing is None:
+            display.show_no_signal_prompt()
+        else:
+            display.slide_transition(outgoing, visible_frame)
+        raw_data = None
+        hr_data = HRData()
+        sample_count = 0
+        last_countdown = -1
+        capturing = False
+        try:
+            raw_data = RawData()
+            while sample_count < capture_samples:
+                if self._buttons[0].value() == 0:
+                    return None
+                while raw_data.has_data() and sample_count < capture_samples:
+                    if self._buttons[0].value() == 0:
+                        return None
+                    hr_data.add_sample(raw_data.get())
+                    if hr_data.bpm() is None:
+                        if capturing:
+                            hr_data = HRData()
+                            sample_count = 0
+                            last_countdown = -1
+                            capturing = False
+                            display.show_no_signal_prompt()
+                        continue
+
+                    if not capturing:
+                        capturing = True
+                        last_countdown = -1
+                        display.show_message(
+                            ["MEASURING HRV", str(HRV_CAPTURE_SECONDS) + " SECONDS"]
+                        )
+                    sample_count += 1
+
+                if not capturing:
+                    time.sleep_ms(INPUT_POLL_INTERVAL_MS)
+                    continue
+
+                remaining = max(
+                    0,
+                    HRV_CAPTURE_SECONDS - sample_count // SAMPLE_RATE,
+                )
+                if remaining != last_countdown:
+                    display.show_message(["MEASURING HRV", str(remaining) + " SECONDS"])
+                    last_countdown = remaining
+                time.sleep_ms(INPUT_POLL_INTERVAL_MS)
+        finally:
+            if raw_data is not None:
+                raw_data.stop()
+
+        results = hr_data.hrv_results()
+        timestamp = self._local_timestamp()
+        record = results or {
+            "MEAN_HR": None,
+            "MEAN_PPI": None,
+            "RMSSD": None,
+            "SDNN": None,
+        }
+        record["timestamp"] = timestamp
+        record["status"] = "OK" if results is not None else "INSUFFICIENT_BEATS"
+        record["PPIS"] = hr_data.ppi_intervals()
+        return record
+
+    def _basic_hrv(self, display, outgoing=None):
+        record = self._capture_hrv_record(display, outgoing)
+        if record is None:
+            lines = ["HRV CANCELLED"]
+            display.show_message(lines)
+            return lambda x_offset: display.draw_message(lines, x_offset)
+
+        try:
+            save_hrv_record(record)
+        except (OSError, ValueError, TypeError):
+            lines = ["HISTORY SAVE", "ERROR"]
+            display.show_message(lines)
+            self._wait_for_return_input(wait_for_release=True)
+            return lambda x_offset: display.draw_message(lines, x_offset)
+
+        if record["status"] != "OK":
+            lines = ["NO VALID BEATS", "HISTORY SAVED"]
+            display.show_message(lines)
+            self._wait_for_return_input(wait_for_release=True)
+            return lambda x_offset: display.draw_message(lines, x_offset)
+
+        timestamp = record["timestamp"]
+        display_timestamp = (
+            timestamp[5:10] + " " + timestamp[11:19] if timestamp else None
+        )
+        display.show_results(
+            record["MEAN_HR"],
+            record["MEAN_PPI"],
+            record["RMSSD"],
+            record["SDNN"],
+            timestamp=display_timestamp,
+            status="HISTORY SAVED",
+        )
+        visible_frame = lambda x_offset: display.draw_message(
+            [
+                "HRV RESULTS",
+                "HR " + str(record["MEAN_HR"]) + " PPI " + str(record["MEAN_PPI"]),
+                "RMSSD " + str(record["RMSSD"]),
+                "SDNN " + str(record["SDNN"]),
+                "HISTORY SAVED",
+            ],
+            x_offset,
+        )
+        self._wait_for_return_input(wait_for_release=True)
+        return visible_frame
+
+    def _kubios(self, display, outgoing=None):
+        record = self._capture_hrv_record(display, outgoing)
+        if record is None:
+            lines = ["KUBIOS CANCELLED"]
+            display.show_message(lines)
+            return lambda x_offset: display.draw_message(lines, x_offset)
+
+        if record["status"] != "OK":
+            try:
+                save_hrv_record(record)
+            except (OSError, ValueError, TypeError):
+                lines = ["HISTORY SAVE", "ERROR"]
+            else:
+                lines = ["NO VALID BEATS", "HISTORY SAVED"]
+            display.show_message(lines)
+            self._wait_for_return_input(wait_for_release=True)
+            return lambda x_offset: display.draw_message(lines, x_offset)
+
+        display.show_message(["SENDING TO KUBIOS"])
+        try:
+            response = request_kubios_analysis(record)
+        except (ImportError, OSError, RuntimeError, ValueError) as error:
+            record["status"] = "KUBIOS_ERROR"
+            record["KUBIOS_ERROR"] = str(error)
+            try:
+                save_hrv_record(record)
+            except (OSError, ValueError, TypeError):
+                lines = ["KUBIOS / SAVE", "ERROR"]
+            else:
+                lines = ["KUBIOS ERROR", str(error)[:16]]
+            display.show_message(lines)
+            self._wait_for_return_input(wait_for_release=True)
+            return lambda x_offset: display.draw_message(lines, x_offset)
+
+        record["status"] = "KUBIOS_OK"
+        record["KUBIOS_RESULT"] = response
+        try:
+            save_hrv_record(record)
+        except (OSError, ValueError, TypeError):
+            lines = ["HISTORY SAVE", "ERROR"]
+            display.show_message(lines)
+            self._wait_for_return_input(wait_for_release=True)
+            return lambda x_offset: display.draw_message(lines, x_offset)
+
+        lines = self._history_detail_lines(record)
+        display.show_message(lines, align_left=True)
+        self._wait_for_return_input(wait_for_release=True)
+        return lambda x_offset: display.draw_message(
             lines,
             x_offset,
+            align_left=True,
         )
-        if outgoing is None:
-            display.show_message(lines)
-        else:
-            display.slide_transition(outgoing, draw_message)
-        return draw_message
 
-    def _show_measure_hr(self, display, outgoing=None):
-        outgoing_state = [outgoing]
-        waveform_file = None
+    def _local_timestamp(self):
+        current_time = time.localtime()
+        if current_time[0] < 2024:
+            return None
+        return "%04d-%02d-%02dT%02d:%02d:%02d" % (
+            current_time[0],
+            current_time[1],
+            current_time[2],
+            current_time[3],
+            current_time[4],
+            current_time[5],
+        )
+
+    def _clear_history(self, display):
         try:
-            try:
-                waveform_file = Filefifo(
-                    WAVEFORM_PAGE_SAMPLES,
-                    name=WAVEFORM_FILE,
-                    repeat=False,
+            clear_hrv_history()
+            lines = ["HISTORY CLEARED"]
+        except OSError:
+            lines = ["CLEAR FAILED", "CHECK STORAGE"]
+        display.show_message(lines)
+        time.sleep_ms(1000)
+        return lambda x_offset: display.draw_message(lines, x_offset)
+
+    def _find_json_value(self, value, aliases, depth=0):
+        if depth > 8:
+            return None
+
+        if isinstance(value, dict):
+            for key, child in value.items():
+                normalized = (
+                    str(key)
+                    .lower()
+                    .replace("_", "")
+                    .replace("-", "")
+                    .replace(" ", "")
                 )
-            except OSError:
-                waveform_file = Filefifo(
-                    WAVEFORM_PAGE_SAMPLES,
-                    name="/" + WAVEFORM_FILE,
-                    repeat=False,
-                )
-            state = self._read_waveform_scale(waveform_file)
-            if state is None:
-                draw_message = self._show_history_message(
-                    display,
-                    ["WAVEFORM DATA", "EMPTY"],
-                    outgoing_state[0],
-                )
-                outgoing_state[0] = None
-                self._wait_for_rotary_press()
-                return draw_message
+                if normalized in aliases:
+                    return child
+            for child in value.values():
+                found = self._find_json_value(child, aliases, depth + 1)
+                if found is not None:
+                    return found
+        elif isinstance(value, list):
+            for child in value:
+                found = self._find_json_value(child, aliases, depth + 1)
+                if found is not None:
+                    return found
+        return None
 
-            page_offsets = [waveform_file.tell()]
-            page_states = [state]
-            page = 0
-            samples, scale_mins, scale_maxs, state, sample_count = (
-                self._read_waveform_page(waveform_file, state)
+    def _history_detail_lines(self, record):
+        timestamp = record["timestamp"]
+        if timestamp and len(timestamp) >= 16 and timestamp[4] == "-":
+            timestamp_line = (
+                timestamp[8:10]
+                + "."
+                + timestamp[5:7]
+                + "."
+                + timestamp[:4]
+                + " "
+                + timestamp[11:16]
             )
-            if not samples:
-                draw_message = self._show_history_message(
-                    display,
-                    ["WAVEFORM DATA", "EMPTY"],
-                    outgoing_state[0],
-                )
-                outgoing_state[0] = None
-                self._wait_for_rotary_press()
-                return draw_message
-
-            return self._browse_waveform(
-                display,
-                waveform_file,
-                page_offsets,
-                page_states,
-                page,
-                state,
-                sample_count,
-                outgoing_state,
-            )
-        except (OSError, ValueError):
-            draw_message = self._show_history_message(
-                display,
-                ["WAVEFORM FILE", "ERROR"],
-                outgoing_state[0],
-            )
-            outgoing_state[0] = None
-            self._wait_for_rotary_press()
-            return draw_message
-        finally:
-            try:
-                if waveform_file is not None:
-                    waveform_file.close()
-            finally:
-                self._turn_off_heartbeat_leds()
-
-    def _waveform_drawer(
-        self, display, samples, scale_mins, scale_maxs, bpm
-    ):
-        return lambda x_offset: display.draw_waveform(
-            samples,
-            scale_mins,
-            scale_maxs,
-            bpm,
-            x_offset,
-        )
-
-    def _next_waveform_sample(self, waveform_file):
-        try:
-            return waveform_file.get()
-        except RuntimeError as error:
-            if str(error) == "Out of data":
-                return None
-            raise
-
-    def _read_waveform_scale(self, waveform_file, hr_data=None):
-        scale_min = None
-        scale_max = None
-        for _ in range(SAMPLE_RATE):
-            sample = self._next_waveform_sample(waveform_file)
-            if sample is None:
-                return None
-            if hr_data is not None:
-                hr_data.add_sample(sample)
-            if scale_min is None or sample < scale_min:
-                scale_min = sample
-            if scale_max is None or sample > scale_max:
-                scale_max = sample
-        return (SAMPLE_RATE, scale_min, scale_max, None, None, 0)
-
-    def _read_waveform_page(
-        self, waveform_file, state, hr_data=None, peak_events=None
-    ):
-        (
-            sample_index,
-            scale_min,
-            scale_max,
-            block_min,
-            block_max,
-            block_count,
-        ) = state
-        samples = []
-        scale_mins = []
-        scale_maxs = []
-        samples_read = 0
-
-        for _ in range(DISPLAY_WIDTH):
-            point_scale_min = scale_min
-            point_scale_max = scale_max
-            sample_total = 0
-
-            for _ in range(WAVEFORM_SAMPLES_PER_PIXEL):
-                sample = self._next_waveform_sample(waveform_file)
-                if sample is None:
-                    return (
-                        samples,
-                        scale_mins,
-                        scale_maxs,
-                        (
-                            sample_index,
-                            scale_min,
-                            scale_max,
-                            block_min,
-                            block_max,
-                            block_count,
-                        ),
-                        samples_read,
-                    )
-
-                if hr_data is not None:
-                    hr_data.add_sample(sample)
-                    if (
-                        peak_events is not None
-                        and hr_data.valid_peak_detected
-                    ):
-                        peak_events.append(
-                            samples_read // WAVEFORM_SAMPLES_PER_PIXEL
-                        )
-                sample_total += sample
-                samples_read += 1
-                if block_min is None or sample < block_min:
-                    block_min = sample
-                if block_max is None or sample > block_max:
-                    block_max = sample
-                block_count += 1
-                sample_index += 1
-
-                if block_count == SAMPLE_RATE:
-                    scale_min = block_min
-                    scale_max = block_max
-                    block_min = None
-                    block_max = None
-                    block_count = 0
-
-            samples.append(sample_total // WAVEFORM_SAMPLES_PER_PIXEL)
-            scale_mins.append(point_scale_min)
-            scale_maxs.append(point_scale_max)
-
-        state = (
-            sample_index,
-            scale_min,
-            scale_max,
-            block_min,
-            block_max,
-            block_count,
-        )
-        return samples, scale_mins, scale_maxs, state, samples_read
-
-    def _browse_waveform(
-        self,
-        display,
-        waveform_file,
-        page_offsets,
-        page_states,
-        page,
-        state,
-        sample_count,
-        outgoing_state,
-    ):
-        while self._rot_switch.value() == 0:
-            time.sleep_ms(INPUT_POLL_INTERVAL_MS)
-
-        hr_data = HRData()
-        waveform_file.seek(0)
-        self._read_waveform_scale(waveform_file, hr_data)
-        waveform_file.seek(page_offsets[page])
-        current_peak_events = []
-        (
-            current_samples,
-            current_scale_mins,
-            current_scale_maxs,
-            state,
-            sample_count,
-        ) = self._read_waveform_page(
-            waveform_file,
-            page_states[page],
-            hr_data,
-            current_peak_events,
-        )
-        current_bpm = hr_data.stable_bpm()
-        bpm_label = current_bpm if current_bpm is not None else "--"
-        visible_frame = self._waveform_drawer(
-            display,
-            current_samples,
-            current_scale_mins,
-            current_scale_maxs,
-            bpm_label,
-        )
-        if outgoing_state[0] is None:
-            display.show_waveform(
-                current_samples,
-                current_scale_mins,
-                current_scale_maxs,
-                bpm_label,
-            )
+        elif timestamp:
+            timestamp_line = timestamp[:16]
         else:
-            display.slide_transition(
-                outgoing_state[0],
-                lambda x_offset: display.draw_waveform(
-                    current_samples,
-                    current_scale_mins,
-                    current_scale_maxs,
-                    bpm_label,
-                    x_offset,
+            timestamp_line = "TIME UNSYNCED"
+
+        result = record.get("KUBIOS_RESULT")
+        if result is None:
+            mean_hr = record["MEAN_HR"]
+            mean_ppi = record["MEAN_PPI"]
+            rmssd = record["RMSSD"]
+            sdnn = record["SDNN"]
+            sns = record.get("SNS", "N/A")
+            pns = record.get("PNS", "N/A")
+        else:
+            mean_hr = self._find_json_value(
+                result,
+                (
+                    "meanhr",
+                    "meanheartrate",
+                    "meanhrbpm",
+                    "heartrate",
+                    "hr",
                 ),
             )
-            outgoing_state[0] = None
+            mean_ppi = self._find_json_value(
+                result,
+                (
+                    "meanppi",
+                    "meanppims",
+                    "meanpulseinterval",
+                    "meanrr",
+                    "meanrrms",
+                ),
+            )
+            rmssd = self._find_json_value(result, ("rmssd",))
+            sdnn = self._find_json_value(result, ("sdnn",))
+            sns = self._find_json_value(result, ("sns", "snsindex"))
+            pns = self._find_json_value(result, ("pns", "pnsindex"))
+            if mean_hr is None:
+                mean_hr = record["MEAN_HR"]
+            if mean_ppi is None:
+                mean_ppi = record["MEAN_PPI"]
+            if rmssd is None:
+                rmssd = record["RMSSD"]
+            if sdnn is None:
+                sdnn = record["SDNN"]
 
-        next_samples = []
-        next_scale_mins = []
-        next_scale_maxs = []
-        next_peak_events = []
-        scroll_offset = 1
-        candidate = False
-        pressed = False
-        candidate_since = time.ticks_ms()
-        next_update = time.ticks_ms()
+        def display_value(value, missing="--"):
+            return missing if value is None else str(value)
 
-        while True:
-            now = time.ticks_ms()
-            self._update_heartbeat_led(now)
-            if time.ticks_diff(now, next_update) >= 40:
-                self._flash_waveform_peaks(
-                    current_peak_events,
-                    scroll_offset,
-                    now,
+        return [
+            timestamp_line,
+            "MEAN HR: " + display_value(mean_hr),
+            "MEAN PPI: " + display_value(mean_ppi),
+            "RMSSD: " + display_value(rmssd),
+            "SDNN: " + display_value(sdnn),
+            "SNS: " + display_value(sns, "N/A"),
+            "PNS: " + display_value(pns, "N/A"),
+        ]
+
+    def _show_hrv_history(self, display, outgoing=None):
+        try:
+            records = load_hrv_history()
+        except (OSError, ValueError):
+            lines = ["HRV HISTORY", "FILE ERROR"]
+            display.show_message(lines, slide_in=outgoing is not None)
+            self._wait_for_return_input(wait_for_release=True)
+            return lambda x_offset: display.draw_message(lines, x_offset)
+
+        total_items = len(records) + 1
+        selected = 0
+
+        def draw_list():
+            if not records:
+                lines = ["NO MEASUREMENTS", ">CLEAR HISTORY"]
+            else:
+                visible_items = 5
+                first_item = max(
+                    0,
+                    min(
+                        selected - visible_items + 1,
+                        total_items - visible_items,
+                    ),
                 )
-                self._flash_waveform_peaks(
-                    next_peak_events,
-                    scroll_offset,
-                    now,
-                )
-                if scroll_offset >= DISPLAY_WIDTH:
-                    if not next_samples:
-                        break
-                    current_samples = next_samples
-                    current_scale_mins = next_scale_mins
-                    current_scale_maxs = next_scale_maxs
-                    state = next_state
-                    sample_count = next_sample_count
-                    current_bpm = next_bpm
-                    bpm_label = (
-                        current_bpm
-                        if current_bpm is not None
-                        else "--"
-                    )
-                    next_samples = []
-                    next_scale_mins = []
-                    next_scale_maxs = []
-                    next_peak_events = []
-                    current_peak_events = []
-                    scroll_offset = 1
-                    visible_frame = self._waveform_drawer(
-                        display,
-                        current_samples,
-                        current_scale_mins,
-                        current_scale_maxs,
-                        bpm_label,
-                    )
-                    display.show_waveform(
-                        current_samples,
-                        current_scale_mins,
-                        current_scale_maxs,
-                        bpm_label,
-                    )
-                else:
-                    if not next_samples and sample_count == WAVEFORM_PAGE_SAMPLES:
-                        page_offset = waveform_file.tell()
-                        loaded_peak_events = []
-                        (
-                            loaded_samples,
-                            loaded_scale_mins,
-                            loaded_scale_maxs,
-                            loaded_state,
-                            loaded_sample_count,
-                        ) = self._read_waveform_page(
-                            waveform_file,
-                            state,
-                            hr_data,
-                            loaded_peak_events,
-                        )
-                        if loaded_samples:
-                            next_samples = loaded_samples
-                            next_scale_mins = loaded_scale_mins
-                            next_scale_maxs = loaded_scale_maxs
-                            next_peak_events = loaded_peak_events
-                            next_state = loaded_state
-                            next_sample_count = loaded_sample_count
-                            next_bpm = hr_data.stable_bpm()
-
-                    if next_samples:
-                        samples = (
-                            current_samples[scroll_offset:]
-                            + next_samples[:scroll_offset]
-                        )
-                        scale_mins = (
-                            current_scale_mins[scroll_offset:]
-                            + next_scale_mins[:scroll_offset]
-                        )
-                        scale_maxs = (
-                            current_scale_maxs[scroll_offset:]
-                            + next_scale_maxs[:scroll_offset]
-                        )
-                        bpm_label = (
-                            current_bpm
-                            if current_bpm is not None
-                            else "--"
-                        )
-                        visible_frame = self._waveform_drawer(
-                            display,
-                            samples,
-                            scale_mins,
-                            scale_maxs,
-                            bpm_label,
-                        )
-                        display.show_waveform(
-                            samples,
-                            scale_mins,
-                            scale_maxs,
-                            bpm_label,
-                        )
+                lines = []
+                last_item = min(first_item + visible_items, total_items)
+                for item_index in range(first_item, last_item):
+                    if item_index == len(records):
+                        label = "CLEAR HISTORY"
                     else:
-                        bpm_label = (
-                            current_bpm
-                            if current_bpm is not None
-                            else "--"
-                        )
-                        visible_frame = self._waveform_drawer(
-                            display,
-                            current_samples,
-                            current_scale_mins,
-                            current_scale_maxs,
-                            bpm_label,
-                        )
-                        display.show_waveform(
-                            current_samples,
-                            current_scale_mins,
-                            current_scale_maxs,
-                            bpm_label,
-                        )
-                    scroll_offset += 1
-                next_update = now
+                        label = "MEASUREMENT " + str(item_index + 1)
+                        if len(label) > 15:
+                            label = "MEASURE " + str(item_index + 1)
+                    marker = ">" if item_index == selected else " "
+                    lines.append(marker + label)
+
+            display.show_message(lines, align_left=True)
+            return lambda x_offset: display.draw_message(
+                lines,
+                x_offset,
+                align_left=True,
+            )
+
+        def draw_measurement(record):
+            lines = self._history_detail_lines(record)
+            display.show_message(lines, align_left=True)
+            return lambda x_offset: display.draw_message(
+                lines,
+                x_offset,
+                align_left=True,
+            )
+
+        while self._rot_switch.value() == 0:
+            time.sleep_ms(INPUT_POLL_INTERVAL_MS)
+        visible_frame = draw_list()
+        if outgoing is not None:
+            display.slide_transition(outgoing, visible_frame)
+
+        pressed = False
+        candidate = False
+        candidate_since = time.ticks_ms()
+        while True:
+            if self._buttons[0].value() == 0:
+                if self._wait_for_return_input():
+                    return visible_frame
+
+            while self._encoder.has_data():
+                direction = self._encoder.get()
+                next_index = max(0, min(total_items - 1, selected + direction))
+                if next_index != selected:
+                    selected = next_index
+                    visible_frame = draw_list()
 
             raw_pressed = self._rot_switch.value() == 0
             now = time.ticks_ms()
-            if any(button.value() == 0 for button in self._buttons):
-                return visible_frame
-
             if raw_pressed != candidate:
                 candidate = raw_pressed
                 candidate_since = now
@@ -698,16 +634,17 @@ class Menu:
                 and time.ticks_diff(now, candidate_since) >= DEBOUNCE_MS
             ):
                 pressed = candidate
-                if pressed:
-                    return visible_frame
-
+                if candidate:
+                    if selected == len(records):
+                        return self._clear_history(display)
+                    detail_frame = draw_measurement(records[selected])
+                    if self._wait_for_return_input(wait_for_release=True):
+                        return detail_frame
+                    visible_frame = draw_list()
+                    pressed = False
+                    candidate = False
+                    candidate_since = time.ticks_ms()
             time.sleep_ms(INPUT_POLL_INTERVAL_MS)
-
-        return visible_frame
-
-    def _rotary_press_handler(self, pin):
-        if pin.value() == 0:
-            self._rotary_press_pending = True
 
     def wait_for_any_button(self):
         buttons = self._buttons + (self._rot_switch,)
@@ -716,8 +653,7 @@ class Menu:
                 pressed_since = time.ticks_ms()
                 while (
                     any(button.value() == 0 for button in buttons)
-                    and time.ticks_diff(time.ticks_ms(), pressed_since)
-                    < DEBOUNCE_MS
+                    and time.ticks_diff(time.ticks_ms(), pressed_since) < DEBOUNCE_MS
                 ):
                     time.sleep_ms(INPUT_POLL_INTERVAL_MS)
                 if any(button.value() == 0 for button in buttons):
@@ -726,40 +662,39 @@ class Menu:
                     return
             time.sleep_ms(INPUT_POLL_INTERVAL_MS)
 
-    def _wait_for_rotary_press(self):
-        self._rotary_press_pending = False
-        self._rot_switch.irq(
-            handler=self._rotary_press_handler,
-            trigger=Pin.IRQ_FALLING,
-            hard=True,
-        )
-
-        try:
-            while True:
-                while not self._rotary_press_pending:
-                    time.sleep_ms(INPUT_POLL_INTERVAL_MS)
-
-                pressed_since = time.ticks_ms()
-                while time.ticks_diff(time.ticks_ms(), pressed_since) < DEBOUNCE_MS:
-                    if self._rot_switch.value() != 0:
-                        break
-                    time.sleep_ms(INPUT_POLL_INTERVAL_MS)
-                else:
-                    return
-
-                self._rotary_press_pending = False
+    def _wait_for_return_input(self, wait_for_release=False):
+        if wait_for_release:
+            while (
+                self._rot_switch.value() == 0
+                or self._buttons[0].value() == 0
+            ):
                 time.sleep_ms(INPUT_POLL_INTERVAL_MS)
-        finally:
-            self._rot_switch.irq(handler=None)
+
+        while True:
+            if self._buttons[0].value() == 0:
+                button = self._buttons[0]
+                is_back = True
+            elif self._rot_switch.value() == 0:
+                button = self._rot_switch
+                is_back = False
+            else:
+                time.sleep_ms(INPUT_POLL_INTERVAL_MS)
+                continue
+
+            pressed_since = time.ticks_ms()
+            while time.ticks_diff(time.ticks_ms(), pressed_since) < DEBOUNCE_MS:
+                if button.value() != 0:
+                    break
+                time.sleep_ms(INPUT_POLL_INTERVAL_MS)
+            if button.value() == 0:
+                while button.value() == 0:
+                    time.sleep_ms(INPUT_POLL_INTERVAL_MS)
+                return is_back
 
     def run(self, display, outgoing=None):
         oled = display._oled
         pressed = self._rot_switch.value() == 0
-        cursor_frame = (
-            self._inverted_heart_frame
-            if pressed
-            else self._heart_frame
-        )
+        cursor_frame = self._inverted_heart_frame if pressed else self._heart_frame
         display.slide_transition(
             outgoing,
             lambda x_offset: self.draw(display, x_offset, cursor_frame),
@@ -772,21 +707,11 @@ class Menu:
             previous_selection = self._selected
             while self._encoder.has_data():
                 self._rotation_accumulator += self._encoder.get()
-                if (
-                    self._rotation_accumulator
-                    >= ENCODER_STEPS_PER_MENU_ITEM
-                ):
-                    self._selected = (
-                        self._selected + 1
-                    ) % len(MENU_ITEMS)
+                if self._rotation_accumulator >= ENCODER_STEPS_PER_MENU_ITEM:
+                    self._selected = (self._selected + 1) % len(MENU_ITEMS)
                     self._rotation_accumulator = 0
-                elif (
-                    self._rotation_accumulator
-                    <= -ENCODER_STEPS_PER_MENU_ITEM
-                ):
-                    self._selected = (
-                        self._selected - 1
-                    ) % len(MENU_ITEMS)
+                elif self._rotation_accumulator <= -ENCODER_STEPS_PER_MENU_ITEM:
+                    self._selected = (self._selected - 1) % len(MENU_ITEMS)
                     self._rotation_accumulator = 0
 
             raw_pressed = self._rot_switch.value() == 0
@@ -798,20 +723,13 @@ class Menu:
                 candidate_since = now
             elif (
                 candidate != pressed
-                and time.ticks_diff(now, candidate_since)
-                >= DEBOUNCE_MS
+                and time.ticks_diff(now, candidate_since) >= DEBOUNCE_MS
             ):
                 pressed = candidate
 
-            if (
-                self._selected != previous_selection
-                or pressed != previous_pressed
-            ):
+            if self._selected != previous_selection or pressed != previous_pressed:
                 if self._selected != previous_selection:
-                    old_y = (
-                        MENU_TOP_Y
-                        + previous_selection * MENU_ROW_SPACING
-                    )
+                    old_y = MENU_TOP_Y + previous_selection * MENU_ROW_SPACING
                     oled.fill_rect(
                         MENU_CURSOR_X,
                         old_y,
@@ -820,10 +738,7 @@ class Menu:
                         PIXEL_OFF,
                     )
 
-                new_y = (
-                    MENU_TOP_Y
-                    + self._selected * MENU_ROW_SPACING
-                )
+                new_y = MENU_TOP_Y + self._selected * MENU_ROW_SPACING
                 oled.fill_rect(
                     MENU_CURSOR_X,
                     new_y,
@@ -832,9 +747,7 @@ class Menu:
                     PIXEL_OFF,
                 )
                 cursor_frame = (
-                    self._inverted_heart_frame
-                    if pressed
-                    else self._heart_frame
+                    self._inverted_heart_frame if pressed else self._heart_frame
                 )
                 oled.blit(
                     cursor_frame,
@@ -842,11 +755,17 @@ class Menu:
                     new_y,
                 )
                 oled.show()
-                #When history is selected, show the waveform
+                # Dispatch the selected activity when the rotary switch is pressed.
                 if (
                     pressed
                     and not previous_pressed
-                    and self._selected in (MEASURE_HR_INDEX, HISTORY_INDEX)
+                    and self._selected
+                    in (
+                        MEASURE_HR_INDEX,
+                        BASIC_HRV_INDEX,
+                        KUBIOS_INDEX,
+                        HISTORY_INDEX,
+                    )
                 ):
                     self._rotation_accumulator = 0
                     outgoing = lambda x_offset: self.draw(
@@ -856,14 +775,16 @@ class Menu:
                     )
                     if self._selected == MEASURE_HR_INDEX:
                         returning = self._measure_hr(display, outgoing)
+                    elif self._selected == BASIC_HRV_INDEX:
+                        returning = self._basic_hrv(display, outgoing)
+                    elif self._selected == KUBIOS_INDEX:
+                        returning = self._kubios(display, outgoing)
                     else:
-                        returning = self._show_measure_hr(display, outgoing)
+                        returning = self._show_hrv_history(display, outgoing)
                     pressed = self._rot_switch.value() == 0
                     candidate = pressed
                     cursor_frame = (
-                        self._inverted_heart_frame
-                        if pressed
-                        else self._heart_frame
+                        self._inverted_heart_frame if pressed else self._heart_frame
                     )
                     candidate_since = time.ticks_ms()
                     display.slide_transition(
