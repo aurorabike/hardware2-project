@@ -10,7 +10,6 @@
     ["main.py", "http://localhost:8000/main.py"],
     ["menu.py", "http://localhost:8000/menu.py"],
     ["kubios_mqtt.py", "http://localhost:8000/kubios_mqtt.py"],
-    ["network.py", "http://localhost:8000/network.py"],
     ["processing.py", "http://localhost:8000/processing.py"],
     ["sampling.py", "http://localhost:8000/sampling.py"],
     ["storage.py", "http://localhost:8000/storage.py"],
