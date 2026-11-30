@@ -14,6 +14,7 @@ from config import (
     FAST_EDGE_RESET_COUNT,
 )
 
+
 # window size for SMA, for example tune between 3 and 8
 class SMAFilter:
     def __init__(self, window_size):
@@ -115,9 +116,23 @@ class HRData:
         self._last_edge = self._index
         return False
 
+    def hrv_results(self):
+        values = {
+            "MEAN_HR": self.bpm(),
+            "MEAN_PPI": self.mean_ppi(),
+            "RMSSD": self.rmssd(),
+            "SDNN": self.sdnn(),
+        }
+        if None in values.values():
+            return None
+        return values
+
     def latest_ppi(self):
         # Most recent PPI in ms, or None.
         return self._ppis[-1] if self._ppis else None
+
+    def ppi_intervals(self):
+        return self._ppis[:]
 
     def mean_ppi(self):
         # Mean PPI in ms, or None.
@@ -125,13 +140,15 @@ class HRData:
             return None
         return sum(self._ppis) // len(self._ppis)
 
+    def has_recent_peak(self):
+        return (
+            self._last_edge is not None
+            and (self._index - self._last_edge) * self._ms_per_sample <= MAX_PPI_MS
+        )
+
     def bpm(self):
         # Heart rate from recent beats, or None when the signal has gone stale.
-        if (
-            self._last_edge is None
-            or (self._index - self._last_edge) * self._ms_per_sample
-            > MAX_PPI_MS
-        ):
+        if not self.has_recent_peak():
             return None
         mean = self.mean_ppi()
         if mean is None:

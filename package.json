@@ -2,7 +2,6 @@
   "urls": [
     ["lib/umqtt/simple.mpy", "http://localhost:8000/lib/umqtt/simple.mpy"],
     ["lib/fifo.py", "http://localhost:8000/lib/fifo.py"],
-    ["lib/filefifo.py", "http://localhost:8000/lib/filefifo.py"],
     ["lib/piotimer.py", "http://localhost:8000/lib/piotimer.py"],
     ["lib/ssd1306.mpy", "http://localhost:8000/lib/ssd1306.mpy"],
     ["config.py", "http://localhost:8000/config.py"],
@@ -10,12 +9,12 @@
     ["hardware.py", "http://localhost:8000/hardware.py"],
     ["main.py", "http://localhost:8000/main.py"],
     ["menu.py", "http://localhost:8000/menu.py"],
+    ["kubios_mqtt.py", "http://localhost:8000/kubios_mqtt.py"],
     ["network.py", "http://localhost:8000/network.py"],
     ["processing.py", "http://localhost:8000/processing.py"],
     ["sampling.py", "http://localhost:8000/sampling.py"],
     ["storage.py", "http://localhost:8000/storage.py"],
-    ["binary.py", "http://localhost:8000/binary.py"],
-    ["history.txt", "http://localhost:8000/history.txt"]
+    ["binary.py", "http://localhost:8000/binary.py"]
   ],
   "deps": [],
   "version": "0.1"
