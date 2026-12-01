@@ -24,7 +24,7 @@ def _validate_record(record):
             raise ValueError("HRV record metrics must be numeric or null")
 
 
-def load_hrv_history():
+def load_hrv_history(patient_name=None):
     try:
         history_file = _open_history("r")
     except OSError as error:
@@ -38,6 +38,12 @@ def load_hrv_history():
         raise ValueError("HRV history must contain a JSON list")
     for record in records:
         _validate_record(record)
+    if patient_name is not None:
+        return [
+            record
+            for record in records
+            if record.get("PATIENT_NAME") == patient_name
+        ]
     return records
 
 
@@ -52,7 +58,16 @@ def save_hrv_record(record):
     return records
 
 
-def clear_hrv_history():
+def clear_hrv_history(patient_name=None):
+    if patient_name is not None:
+        records = [
+            record
+            for record in load_hrv_history()
+            if record.get("PATIENT_NAME") != patient_name
+        ]
+    else:
+        records = []
+
     history_file = _open_history("w")
     with history_file:
-        json.dump([], history_file)
+        json.dump(records, history_file)

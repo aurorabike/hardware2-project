@@ -1,11 +1,11 @@
 from piotimer import Piotimer
-from hardware import isr_fifo
+from hardware import ISRFifo
 from config import SAMPLE_RATE, ADC_0_PIN, FIFO_SECONDS
 
 # Collects ADC samples into a FIFO at a fixed rate using a PIO timer.
 class RawData:
     def __init__(self):
-        self._samples = isr_fifo(FIFO_SECONDS * SAMPLE_RATE, ADC_0_PIN)
+        self._samples = ISRFifo(FIFO_SECONDS * SAMPLE_RATE, ADC_0_PIN)
         self._timer = Piotimer(
             mode=Piotimer.PERIODIC,
             freq=SAMPLE_RATE,

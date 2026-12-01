@@ -7,7 +7,8 @@ from config import (DISPLAY_WIDTH,DISPLAY_HEIGHT, I2C_ID, OLED_SCL_PIN,
                     OLED_SDA_PIN, I2C_FREQUENCY, PIXEL_ON, PIXEL_OFF, 
                     CHAR_WIDTH, LINE_HEIGHT, MARGIN_X, MENU_START_Y, ROW_SPACING,
                     RESULT_START_Y, RESULT_ROW_SPACING, ICON_FRAME_DELAY_MS,
-                    STARTUP_SLIDE_DURATION_MS)
+                    STARTUP_SLIDE_DURATION_MS, HEART_WIDTH, HEART_HEIGHT,
+                    MENU_CURSOR_X, MENU_TEXT_X, MENU_TOP_Y, MENU_ROW_SPACING)
 
 class Display:
     def __init__(self):
@@ -22,6 +23,12 @@ class Display:
             binary.angry_bird,
             DISPLAY_WIDTH,
             DISPLAY_HEIGHT,
+            framebuf.MONO_HLSB,
+        )
+        self._heart_frame = framebuf.FrameBuffer(
+            binary.heart_8x8,
+            HEART_WIDTH,
+            HEART_HEIGHT,
             framebuf.MONO_HLSB,
         )
         self._width = DISPLAY_WIDTH
@@ -140,12 +147,12 @@ class Display:
 
     def show_menu(self, items, selected):
         self._oled.fill(PIXEL_OFF)
-        spacing = self._result_spacing if len(items) > 4 else self._row_spacing
         for i in range(len(items)):
-            y = self._start_y + i * spacing
+            y = MENU_TOP_Y + i * MENU_ROW_SPACING
             if y + self._line_height <= self._height:
-                arrow = "ε>" if i == selected else "  "
-                self._oled.text(arrow + str(items[i]), self._margin_x, y, PIXEL_ON)
+                if i == selected:
+                    self._oled.blit(self._heart_frame, MENU_CURSOR_X, y)
+                self._oled.text(str(items[i]), MENU_TEXT_X, y, PIXEL_ON)
         self._oled.show()
 
     def show_measurement(self, bpm, wave_points=None):

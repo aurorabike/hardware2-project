@@ -6,6 +6,14 @@ from config import ENCODER_FIFO_SIZE, EXCEPTION_BUFFER_SIZE
 micropython.alloc_emergency_exception_buf(EXCEPTION_BUFFER_SIZE)
 
 
+def _put_if_not_full(fifo, value):
+    next_head = (fifo.head + 1) % fifo.size
+    if next_head != fifo.tail:
+        fifo.put(value)
+    else:
+        fifo.dc += 1
+
+
 # Button handler
 class InterruptButton:
     def __init__(self, button_pin: int, fifo: Fifo):
@@ -15,8 +23,7 @@ class InterruptButton:
         self._button.irq(handler=self._handler, trigger=Pin.IRQ_FALLING, hard=True)
 
     def _handler(self, pin):
-        # Queue the event ID (here: the pin number). FIFO.put() never allocates.
-        self._fifo.put(self._nr)
+        _put_if_not_full(self._fifo, self._nr)
 
 
 # Encoder handler
@@ -29,9 +36,9 @@ class Encoder:
 
     def _handler(self, pin):
         if self._b():
-            self._fifo.put(-1)  # One direction
+            _put_if_not_full(self._fifo, -1)  # One direction
         else:
-            self._fifo.put(1)  # Other direction
+            _put_if_not_full(self._fifo, 1)  # Other direction
 
     def has_data(self):
         # True if there is an unread rotation step
@@ -42,11 +49,10 @@ class Encoder:
         return self._fifo.get()
 
 
-class isr_fifo(Fifo):
+class ISRFifo(Fifo):
     def __init__(self, size, adc_pin_nr):
         super().__init__(size)
         self._av = ADC(adc_pin_nr)  # Set up the ADC hardware
 
     def handler(self, tid):
-        # Read and store the sample directly in the FIFO buffer
-        self.put(self._av.read_u16())
+        _put_if_not_full(self, self._av.read_u16())
