@@ -49,11 +49,40 @@ All pins are defined in `config.py`:
 
 ---
 
-## Install & Run:
+## Installation
 
-1. **Set Wi-Fi & MQTT:**
-2. **Connect the Raspberry Pi Pico W:**
-3. **Use the Device:**
+### Requirements
+
+- Git
+- Python 3
+- `mpremote`
+- A Raspberry Pi Pico W with MicroPython firmware installed
+- A USB data cable
+
+### Steps
+
+1. Clone the repository and enter the project directory:
+
+   ```sh
+   git clone https://github.com/aurorabike/hardware2-project.git
+   cd hardware2-project
+   ```
+
+2. Install `mpremote` if you do not already have it:
+
+   - **Linux:** `python3 -m pip install mpremote`
+   - **Windows:** `py -m pip install mpremote`
+
+   Make sure Python is available in your terminal. On Windows, ensure Python is added to `PATH`.
+
+3. Connect the Raspberry Pi Pico W to your computer with a USB data cable.
+
+4. From the cloned project directory, run the installer:
+
+   - **Linux:** `bash install.sh`
+   - **Windows:** `install.cmd`
+
+   The installer transfers the project files to the Pico. When it finishes, reset or power-cycle the Pico to start the application.
 
 ---
 
