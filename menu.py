@@ -32,6 +32,7 @@ from config import (
     SW2_PIN,
     HEARTBEAT_LED_PINS,
     HEARTBEAT_LED_ON_MS,
+    HEARTBEAT_LED_OFF_DUTY,
     HEARTBEAT_LED_MAX_DUTY,
     HRV_CAPTURE_SECONDS,
     LIVE_WAVEFORM_SAMPLES_PER_PIXEL,
@@ -55,7 +56,7 @@ class Menu:
         self._heartbeat_leds = tuple(PWM(Pin(pin)) for pin in HEARTBEAT_LED_PINS)
         for led in self._heartbeat_leds:
             led.freq(1000)
-            led.duty_u16(0)
+            led.duty_u16(HEARTBEAT_LED_OFF_DUTY)
         self._heartbeat_led_index = -1
         self._heartbeat_led_started = None
         self._selected = MEASURE_HR_INDEX
@@ -176,21 +177,25 @@ class Menu:
             finally:
                 self._turn_off_heartbeat_leds()
 
+    # Select the next LED, turn all LEDs off, and start its fade timer.
     def _flash_next_heartbeat_led(self, now):
         self._heartbeat_led_index = (self._heartbeat_led_index + 1) % len(
             self._heartbeat_leds
         )
         for led in self._heartbeat_leds:
-            led.duty_u16(0)
+            led.duty_u16(HEARTBEAT_LED_OFF_DUTY)
         self._heartbeat_led_started = now
 
+    # Update the currently flashing LED's brightness based on how long it has been on.
     def _update_heartbeat_led(self, now):
         if self._heartbeat_led_started is None:
             return
 
         elapsed = time.ticks_diff(now, self._heartbeat_led_started)
         if elapsed >= HEARTBEAT_LED_ON_MS:
-            self._heartbeat_leds[self._heartbeat_led_index].duty_u16(0)
+            self._heartbeat_leds[self._heartbeat_led_index].duty_u16(
+                HEARTBEAT_LED_OFF_DUTY
+            )
             self._heartbeat_led_started = None
             return
 
@@ -207,7 +212,7 @@ class Menu:
 
     def _turn_off_heartbeat_leds(self):
         for led in self._heartbeat_leds:
-            led.duty_u16(0)
+            led.duty_u16(HEARTBEAT_LED_OFF_DUTY)
         self._heartbeat_led_started = None
 
     def _draw_text(self, oled, text, x, y):
@@ -276,6 +281,8 @@ class Menu:
         sample_count = 0
         last_countdown = -1
         capturing = False
+        self._heartbeat_led_index = -1
+        self._heartbeat_led_started = None
         try:
             raw_data = RawData()
             while sample_count < capture_samples:
@@ -285,6 +292,8 @@ class Menu:
                     if self._buttons[0].value() == 0:
                         return None
                     hr_data.add_sample(raw_data.get())
+                    if hr_data.valid_peak_detected:
+                        self._flash_next_heartbeat_led(time.ticks_ms())
                     if hr_data.bpm() is None:
                         if capturing:
                             hr_data = HRData()
@@ -302,6 +311,7 @@ class Menu:
                         )
                     sample_count += 1
 
+                self._update_heartbeat_led(time.ticks_ms())
                 if not capturing:
                     time.sleep_ms(INPUT_POLL_INTERVAL_MS)
                     continue
@@ -315,8 +325,11 @@ class Menu:
                     last_countdown = remaining
                 time.sleep_ms(INPUT_POLL_INTERVAL_MS)
         finally:
-            if raw_data is not None:
-                raw_data.stop()
+            try:
+                if raw_data is not None:
+                    raw_data.stop()
+            finally:
+                self._turn_off_heartbeat_leds()
 
         results = hr_data.hrv_results()
         timestamp = self._local_timestamp()

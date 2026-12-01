@@ -34,9 +34,8 @@ class SMAFilter:
             self._buffer
         )  # will return the integer smoothed value
 
-
+# Raw data to filtered samples, dynamic threshold, edge detection, bpm, ppi, sdnn, rmssd
 class HRData:
-    # Raw data to filtered samples, dynamic threshold, edge detection, bpm, ppi, sdnn, rmssd
     def __init__(self):
         self._filter = SMAFilter(SMA_WINDOW)
         self._ms_per_sample = MS_PER_SECOND // SAMPLE_RATE
