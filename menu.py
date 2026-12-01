@@ -704,6 +704,16 @@ class Menu:
                     time.sleep_ms(INPUT_POLL_INTERVAL_MS)
                 return is_back
 
+    def _consume_button_press(self, button):
+        if button.value() != 0:
+            return False
+        time.sleep_ms(DEBOUNCE_MS)
+        if button.value() != 0:
+            return False
+        while button.value() == 0:
+            time.sleep_ms(INPUT_POLL_INTERVAL_MS)
+        return True
+
     def run(self, display, outgoing=None):
         oled = display._oled
         pressed = self._rot_switch.value() == 0
@@ -740,7 +750,19 @@ class Menu:
             ):
                 pressed = candidate
 
-            if self._selected != previous_selection or pressed != previous_pressed:
+            if self._consume_button_press(self._buttons[2]):  # SW2: up.
+                self._selected = (self._selected - 1) % len(MENU_ITEMS)
+                self._rotation_accumulator = 0
+            elif self._consume_button_press(self._buttons[0]):  # SW0: down.
+                self._selected = (self._selected + 1) % len(MENU_ITEMS)
+                self._rotation_accumulator = 0
+            button_select = self._consume_button_press(self._buttons[1])
+
+            if (
+                self._selected != previous_selection
+                or pressed != previous_pressed
+                or button_select
+            ):
                 if self._selected != previous_selection:
                     old_y = MENU_TOP_Y + previous_selection * MENU_ROW_SPACING
                     oled.fill_rect(
@@ -760,7 +782,9 @@ class Menu:
                     PIXEL_OFF,
                 )
                 cursor_frame = (
-                    self._inverted_heart_frame if pressed else self._heart_frame
+                    self._inverted_heart_frame
+                    if pressed or button_select
+                    else self._heart_frame
                 )
                 oled.blit(
                     cursor_frame,
@@ -768,10 +792,9 @@ class Menu:
                     new_y,
                 )
                 oled.show()
-                # Dispatch the selected activity when the rotary switch is pressed.
+                # Dispatch the selected activity when either select control is pressed.
                 if (
-                    pressed
-                    and not previous_pressed
+                    (pressed and not previous_pressed or button_select)
                     and self._selected
                     in (
                         MEASURE_HR_INDEX,
