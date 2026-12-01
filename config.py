@@ -34,6 +34,7 @@ SMA_WINDOW = 5
 THRESHOLD_PERCENT = 70  # threshold position between min and max
 THRESHOLD_PERIOD_SAMPLES = SAMPLE_RATE  # threshold is updated once per second
 PERCENT_DIVISOR = 100
+MIN_SIGNAL_AMPLITUDE = 100  # Minimum filtered ADC range for a usable signal
 FAST_EDGE_RESET_COUNT = 3  # Consecutive fast edges before clearing stored PPIs
 
 # Heart rate values

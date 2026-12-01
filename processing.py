@@ -3,6 +3,7 @@ from config import (
     SAMPLE_RATE,
     MS_PER_SECOND,
     SMA_WINDOW,
+    MIN_SIGNAL_AMPLITUDE,
     THRESHOLD_PERCENT,
     THRESHOLD_PERIOD_SAMPLES,
     MIN_PPI_MS,
@@ -41,6 +42,7 @@ class HRData:
         self._ms_per_sample = MS_PER_SECOND // SAMPLE_RATE
         self._index = 0  # number of samples processed
         self._threshold = None  # None until the first period is done
+        self._signal_present = False
         self._period_min = None  # min/max of the period being collected
         self._period_max = None
         self._period_count = 0
@@ -73,9 +75,18 @@ class HRData:
         self._period_count += 1
         if self._period_count >= THRESHOLD_PERIOD_SAMPLES:
             span = self._period_max - self._period_min
-            self._threshold = (
-                self._period_min + span * THRESHOLD_PERCENT // PERCENT_DIVISOR
-            )
+            self._signal_present = span >= MIN_SIGNAL_AMPLITUDE
+            if self._signal_present:
+                self._threshold = (
+                    self._period_min
+                    + span * THRESHOLD_PERCENT // PERCENT_DIVISOR
+                )
+            else:
+                self._threshold = None
+                self._was_above = False
+                self._last_edge = None
+                self._ppis = []
+                self._fast_edges = 0
             self._period_min = None
             self._period_max = None
             self._period_count = 0
@@ -141,7 +152,8 @@ class HRData:
 
     def has_recent_peak(self):
         return (
-            self._last_edge is not None
+            self._signal_present
+            and self._last_edge is not None
             and (self._index - self._last_edge) * self._ms_per_sample <= MAX_PPI_MS
         )
 
