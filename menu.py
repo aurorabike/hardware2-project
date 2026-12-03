@@ -52,6 +52,8 @@ from config import (
     HISTORY_CLEAR_MESSAGE_MS,
     HISTORY_VISIBLE_ITEMS,
     HISTORY_LABEL_MAX_CHARS,
+    HISTORY_ACTION_COUNT,
+    HISTORY_HEADER_ROWS,
     PATIENT_SELECTION_CONFIRM_MS,
     MAX_DISPLAY_ERROR_CHARS,
     MIN_TIMESTAMP_DETAIL_LENGTH,
@@ -215,9 +217,7 @@ class Menu:
         bpm = hr_data.bpm()
         signal_present = hr_data.has_recent_peak()
         if signal_present and not signal_was_present:
-            waveform = waveform[
-                -(DISPLAY_WIDTH // LIVE_WAVEFORM_WARMUP_DIVISOR) :
-            ]
+            waveform = waveform[-(DISPLAY_WIDTH // LIVE_WAVEFORM_WARMUP_DIVISOR) :]
         if not signal_present:
             self._turn_off_heartbeat_leds()
 
@@ -410,9 +410,7 @@ class Menu:
                     HRV_CAPTURE_SECONDS - sample_count // SAMPLE_RATE,
                 )
                 if remaining != last_countdown:
-                    display.show_message(
-                        ["MEASURING HRV", str(remaining) + " SECONDS"]
-                    )
+                    display.show_message(["MEASURING HRV", str(remaining) + " SECONDS"])
                     last_countdown = remaining
             time.sleep_ms(INPUT_POLL_INTERVAL_MS)
         return hr_data
@@ -482,8 +480,7 @@ class Menu:
             )
         except (ImportError, OSError, RuntimeError, TypeError, ValueError) as error:
             cancelled = (
-                "cancelled" in str(error).lower()
-                or self._network_cancel_requested()
+                "cancelled" in str(error).lower() or self._network_cancel_requested()
             )
             record["DATABASE_STATUS"] = "CANCELLED" if cancelled else "ERROR"
             record["DATABASE_ERROR"] = str(error)
@@ -501,9 +498,7 @@ class Menu:
             "MQTT CANCELLED"
             if cancelled
             else (
-                "MQTT ERROR"
-                if record["DATABASE_STATUS"] == "ERROR"
-                else "MQTT SAVED"
+                "MQTT ERROR" if record["DATABASE_STATUS"] == "ERROR" else "MQTT SAVED"
             )
         )
         display.show_results(
@@ -552,8 +547,7 @@ class Menu:
             )
         except (ImportError, OSError, RuntimeError, TypeError, ValueError) as error:
             cancelled = (
-                "cancelled" in str(error).lower()
-                or self._network_cancel_requested()
+                "cancelled" in str(error).lower() or self._network_cancel_requested()
             )
             return self._show_upload_error(
                 display,
@@ -576,8 +570,7 @@ class Menu:
             )
         except (ImportError, OSError, RuntimeError, TypeError, ValueError) as error:
             cancelled = (
-                "cancelled" in str(error).lower()
-                or self._network_cancel_requested()
+                "cancelled" in str(error).lower() or self._network_cancel_requested()
             )
             return self._show_upload_error(
                 display,
@@ -671,9 +664,7 @@ class Menu:
         return lambda x_offset: display.draw_message(lines, x_offset)
 
     def _history_detail_lines(self, record):
-        mean_hr, mean_ppi, rmssd, sdnn, sns, pns = self._history_metric_values(
-            record
-        )
+        mean_hr, mean_ppi, rmssd, sdnn, sns, pns = self._history_metric_values(record)
         return [
             self._history_timestamp_text(record["timestamp"]),
             "MEAN HR: " + self._format_history_value(mean_hr),
@@ -687,10 +678,7 @@ class Menu:
     def _history_timestamp_text(self, timestamp):
         if not timestamp:
             return "TIME UNSYNCED"
-        if (
-            len(timestamp) >= MIN_TIMESTAMP_DETAIL_LENGTH
-            and timestamp[4] == "-"
-        ):
+        if len(timestamp) >= MIN_TIMESTAMP_DETAIL_LENGTH and timestamp[4] == "-":
             return (
                 timestamp[8:10]
                 + "."
@@ -1044,9 +1032,7 @@ class Menu:
             HEART_HEIGHT,
             PIXEL_OFF,
         )
-        cursor_frame = (
-            self._inverted_heart_frame if pressed else self._heart_frame
-        )
+        cursor_frame = self._inverted_heart_frame if pressed else self._heart_frame
         oled.blit(cursor_frame, MENU_CURSOR_X, new_y)
         oled.show()
         return cursor_frame
@@ -1076,9 +1062,7 @@ class Menu:
         while self._buttons[BUTTON_BACK_INDEX].value() == 0:
             time.sleep_ms(INPUT_POLL_INTERVAL_MS)
         pressed = self._rot_switch.value() == 0
-        cursor_frame = (
-            self._inverted_heart_frame if pressed else self._heart_frame
-        )
+        cursor_frame = self._inverted_heart_frame if pressed else self._heart_frame
         display.slide_transition(
             returning,
             lambda x_offset: self.draw(display, x_offset, cursor_frame),
@@ -1146,10 +1130,7 @@ class Menu:
                 candidate_since = time.ticks_ms()
                 continue
 
-            if (
-                self._selected != previous_selection
-                or pressed != previous_pressed
-            ):
+            if self._selected != previous_selection or pressed != previous_pressed:
                 cursor_frame = self._draw_main_cursor(
                     display,
                     pressed,
@@ -1157,8 +1138,8 @@ class Menu:
                 )
                 if self._should_activate_menu_item(pressed, previous_pressed):
                     self._rotation_accumulator = 0
-                    pressed, cursor_frame, candidate_since = (
-                        self._activate_menu_item(display, cursor_frame)
+                    pressed, cursor_frame, candidate_since = self._activate_menu_item(
+                        display, cursor_frame
                     )
                     candidate = pressed
 
